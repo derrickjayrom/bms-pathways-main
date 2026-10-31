@@ -204,13 +204,13 @@ export const resources: MedicalResource[] = [
       "Comprehensive 14-stage roadmap for IMGs: USMLE Step 1 & 2 CK, ECFMG Certification, Intealth, ERAS, and NRMP Match.",
   },
   {
-    title: "Complete U.K. PLAB Pathway Guide",
+    title: "Complete UK Postgraduate Studies Pathway Guide",
     cat: "International Pathways",
     type: "Interactive Guide",
     href: "/career-exploration/uk-residency",
     badge: "Interactive Roadmap",
     description:
-      "Official step-by-step roadmap covering PMQ checking, English proficiency (OET/IELTS), EPIC verification, PLAB 1 & 2, GMC registration, and NHS jobs.",
+      "Official step-by-step roadmap from preparing your documents to university admission in the UK: programme selection, academic CV, personal statement, scholarships, and student visa.",
   },
   {
     title: "Complete Australian Medical Pathway Guide",

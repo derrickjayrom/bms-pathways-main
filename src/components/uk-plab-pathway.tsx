@@ -371,13 +371,13 @@ export function UkPlabPathwayPage() {
     const downloadUrl =
       siteSettings.uk_guide_pdf_url ||
       siteSettings.guide_pdf_url ||
-      "/BMS-UK-PLAB-Pathway-Guide.pdf";
-    const filename = siteSettings.uk_guide_pdf_filename || "BMS_PLAB_Pathway_Complete Guide.pdf";
+      "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
+    const filename = siteSettings.uk_guide_pdf_filename || "BMS-UK-Postgraduate-Pathway-Guide.pdf";
 
     setViewerData({
       url: downloadUrl,
       filename,
-      title: "BMS Official U.K. PLAB Pathway Guide",
+      title: "BMS Official UK Postgraduate Studies Pathway Guide",
       pathwayId: "uk-residency",
     });
     setViewerOpen(true);
@@ -421,7 +421,7 @@ export function UkPlabPathwayPage() {
       }
     }
 
-    const fileUrl = resource.file_url || "/BMS-UK-PLAB-Pathway-Guide.pdf";
+    const fileUrl = resource.file_url || "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
     const filename = resource.filename || `${resource.title.replace(/\s+/g, "_")}.pdf`;
 
     setViewerData({
@@ -1458,12 +1458,12 @@ export function UkPlabPathwayPage() {
                   </span>
                 </div>
                 <h3 className="text-xl font-black text-white leading-snug">
-                  Complete U.K. PLAB Pathway Guide
+                  Complete UK Postgraduate Studies Pathway Guide
                 </h3>
                 <p className="mt-2 text-xs text-stone-400 leading-relaxed">
-                  End-to-end official roadmap breakdown covering PMQ checking, English proficiency
-                  (OET/IELTS), EPIC credential verification, PLAB 1 &amp; 2 in Manchester, GMC
-                  registration, and NHS job applications.
+                  A practical step-by-step guide from preparing your documents to university admission
+                  in the UK, covering programme selection, academic CV, personal statement, scholarships,
+                  CAS, and visa preparation.
                 </p>
                 <div className="mt-4 flex items-center gap-2 text-[11px] text-stone-500 font-mono">
                   <span>PDF Document</span>

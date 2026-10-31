@@ -365,7 +365,7 @@ export function UkPostgraduatePathwayPage() {
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl px-6 h-12 shadow-md cursor-pointer transition-all"
                 >
                   <Eye className="size-4 mr-2" />
-                  Read Official Slide Deck Online
+                  ACCESS PATHWAY GUIDE
                 </Button>
 
                 <Button

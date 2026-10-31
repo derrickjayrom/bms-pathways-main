@@ -2480,7 +2480,7 @@ export function AdminSubscriptionsDashboard() {
                 <div className="p-4 rounded-xl bg-stone-950/60 border border-stone-800/80 space-y-3">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs font-bold text-white flex items-center gap-1.5">
-                      🇬🇧 U.K. PLAB Complete Guide PDF
+                      🇬🇧 U.K. Pathway Complete Guide PDF
                     </Label>
                     {settings.uk_guide_pdf_url && (
                       <span className="text-[10px] font-bold text-sky-400 bg-sky-950/80 border border-sky-800/60 px-2 py-0.5 rounded-full">
@@ -2500,18 +2500,18 @@ export function AdminSubscriptionsDashboard() {
                         </div>
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">
-                            {settings.uk_guide_pdf_filename || "BMS-UK-PLAB-Pathway-Guide.pdf"}
+                            {settings.uk_guide_pdf_filename || "BMS-UK-Postgraduate-Pathway-Guide.pdf"}
                           </div>
                           <button
                             type="button"
                             onClick={async () => {
-                              toast.loading("Downloading U.K. PLAB Guide...", {
+                              toast.loading("Downloading U.K. Guide...", {
                                 id: "admin-uk-dl",
                               });
                               const ok = await triggerFileDownload(
                                 settings.uk_guide_pdf_url || "",
                                 settings.uk_guide_pdf_filename ||
-                                  "BMS_PLAB_Pathway_Complete Guide.pdf",
+                                  "BMS-UK-Postgraduate-Pathway-Guide.pdf",
                               );
                               if (ok) {
                                 toast.success("U.K. Guide downloaded!", { id: "admin-uk-dl" });

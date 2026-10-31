@@ -1273,11 +1273,13 @@ export function ResourcesPage() {
             ? "/career-exploration/us-residency"
             : u.pathway_id === "uk-residency"
               ? "/career-exploration/uk-residency"
-              : u.pathway_id === "australia-residency"
-                ? "/career-exploration/australia-residency"
-                : u.pathway_id === "canada-residency"
-                  ? "/career-exploration/canada-residency"
-                  : undefined,
+              : u.pathway_id === "uk-postgraduate"
+                ? "/career-exploration/postgraduate"
+                : u.pathway_id === "australia-residency"
+                  ? "/career-exploration/australia-residency"
+                  : u.pathway_id === "canada-residency"
+                    ? "/career-exploration/canada-residency"
+                    : undefined,
         description:
           u.description || `${u.category} · ${u.resource_type} (${u.file_size || "PDF"})`,
         badge: u.is_primary_guide

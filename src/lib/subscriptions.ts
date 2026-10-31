@@ -62,8 +62,8 @@ export const DEFAULT_SETTINGS: BmsSiteSettings = {
     "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf",
   guide_pdf_filename: "BMS_USMLE_Residency_Pathway_PRESENTABLE (1).pdf",
   uk_guide_pdf_url:
-    "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS_PLAB_Pathway_Complete%20Guide.pdf",
-  uk_guide_pdf_filename: "BMS_PLAB_Pathway_Complete Guide.pdf",
+    "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-UK-Postgraduate-Pathway-Guide.pdf",
+  uk_guide_pdf_filename: "BMS-UK-Postgraduate-Pathway-Guide.pdf",
   australia_guide_pdf_url:
     "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Australia-AMC-Pathway-Guide.pdf",
   australia_guide_pdf_filename: "BMS-Australia-AMC-Pathway-Guide.pdf",
@@ -89,7 +89,7 @@ export function getLocalGuideFallback(filename?: string, pathwayId?: string): st
     return "/BMS-Canada-Residency-Pathway-Guide.pdf";
   }
   if (p.includes("uk") || p.includes("plab") || f.includes("plab") || f.includes("uk")) {
-    return "/BMS-UK-PLAB-Pathway-Guide.pdf";
+    return "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
   }
   if (p.includes("australia") || p.includes("amc") || f.includes("amc") || f.includes("australia")) {
     return "/BMS-Australia-AMC-Pathway-Guide.pdf";
@@ -113,11 +113,8 @@ export function extractStoragePath(url: string, filename?: string): string {
     if (url.startsWith("guides/")) return url;
   }
   const f = (filename || url || "").toLowerCase();
-  if (f.includes("postgrad") || f.includes("uk-pg")) {
+  if (f.includes("postgrad") || f.includes("uk-pg") || f.includes("uk") || f.includes("plab")) {
     return "guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
-  }
-  if (f.includes("plab") || f.includes("uk")) {
-    return "guides/BMS_PLAB_Pathway_Complete Guide.pdf";
   }
   if (f.includes("amc") || f.includes("australia")) {
     return "guides/BMS-Australia-AMC-Pathway-Guide.pdf";
@@ -176,8 +173,8 @@ export async function getSecureDownloadUrl(
           altPaths.push("guides/BMS-Canada-Residency-Pathway-Guide.pdf", "guides/BMS_Canada_IMG_Residency_Pathway_Guide.pdf");
         } else if (storagePath.toLowerCase().includes("australia") || storagePath.toLowerCase().includes("amc")) {
           altPaths.push("guides/BMS-Australia-AMC-Pathway-Guide.pdf", "guides/BMS_AMC_Standard_Pathway_COMPLETE_GUIDE.pdf");
-        } else if (storagePath.toLowerCase().includes("plab") || storagePath.toLowerCase().includes("uk")) {
-          altPaths.push("guides/BMS_PLAB_Pathway_Complete Guide.pdf", "guides/BMS-UK-PLAB-Pathway-Guide.pdf");
+        } else if (storagePath.toLowerCase().includes("plab") || storagePath.toLowerCase().includes("uk") || storagePath.toLowerCase().includes("postgrad")) {
+          altPaths.push("guides/BMS-UK-Postgraduate-Pathway-Guide.pdf", "guides/BMS_PLAB_Pathway_Complete Guide.pdf", "guides/BMS-UK-PLAB-Pathway-Guide.pdf");
         } else if (storagePath.toLowerCase().includes("usmle") || storagePath.toLowerCase().includes("us-")) {
           altPaths.push("guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf", "guides/BMS-US-Residency-Pathway-Guide.pdf");
         }
@@ -817,15 +814,15 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
           .single();
 
         const defaultUkPrimary: BmsResourceItem = {
-          id: "primary-uk-plab-guide",
-          title: "Complete U.K. PLAB Pathway Guide",
-          category: "U.K. PLAB",
+          id: "primary-uk-guide",
+          title: "Complete UK Postgraduate Studies Pathway Guide",
+          category: "UK Postgraduate",
           resource_type: "Complete Guide",
           description:
-            "Official step-by-step roadmap covering PMQ checking, English proficiency (OET/IELTS), EPIC verification, PLAB 1 & 2, GMC registration, and NHS jobs.",
+            "A practical step-by-step guide from preparing your documents to university admission in the UK.",
           file_url: primaryUkUrl,
-          filename: ukGuideNameRow?.value || "BMS-UK-PLAB-Pathway-Guide.pdf",
-          file_size: "PDF Guide",
+          filename: ukGuideNameRow?.value || "BMS-UK-Postgraduate-Pathway-Guide.pdf",
+          file_size: "1.4 MB",
           is_gated: true,
           is_primary_guide: true,
           pathway_id: "uk-residency",

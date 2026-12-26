@@ -58,9 +58,6 @@ import {
   deleteUploadedResource,
   setPrimaryResource,
   triggerFileDownload,
-  verifyAdminPasscode,
-  getStoredAdminPasscode,
-  setStoredAdminPasscode,
   type PathwaySubscription,
   type BmsSiteSettings,
   type BmsResourceItem,
@@ -142,14 +139,11 @@ export function AdminSubscriptionsDashboard() {
   const [uploadingCanPdf, setUploadingCanPdf] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
 
-  // Check existing session (requires both auth flag and stored passcode for RPCs)
+  // Check existing session
   useEffect(() => {
     const session = sessionStorage.getItem(ADMIN_SESSION_KEY);
-    const storedCode = getStoredAdminPasscode();
-    if (session === "authenticated" && storedCode) {
+    if (session === "authenticated") {
       setIsAuthenticated(true);
-    } else if (session === "authenticated" && !storedCode) {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
     }
   }, []);
 
@@ -214,26 +208,26 @@ export function AdminSubscriptionsDashboard() {
     }
   };
 
-  // Auth handler (verifies passcode server-side via RPC — never reads secret to browser)
+  // Auth handler
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
 
-    const check = await verifyAdminPasscode(passcode);
-    if (check.valid) {
+    const currentSettings = await getSiteSettings();
+    const validPasscode = currentSettings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+
+    if (passcode.trim() === validPasscode.trim()) {
       sessionStorage.setItem(ADMIN_SESSION_KEY, "authenticated");
-      setStoredAdminPasscode(passcode.trim());
       setIsAuthenticated(true);
       toast.success("Admin authenticated successfully!");
     } else {
-      setAuthError(check.error || "Invalid passcode. Please enter the correct admin key.");
+      setAuthError("Invalid passcode. Please enter the correct admin key.");
       toast.error("Access denied: Incorrect passcode");
     }
   };
 
   const handleLogout = () => {
     sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    setStoredAdminPasscode("");
     setIsAuthenticated(false);
     setPasscode("");
     toast.info("Logged out from admin portal");
@@ -243,7 +237,8 @@ export function AdminSubscriptionsDashboard() {
   const handleApprove = async (sub: PathwaySubscription) => {
     setActionLoadingId(sub.id);
     try {
-      const ok = await updateSubscriptionStatus(sub.id, "approved", null, getStoredAdminPasscode());
+      const passcode = settings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+      const ok = await updateSubscriptionStatus(sub.id, "approved", null, passcode);
       if (ok) {
         toast.success(`Approved access for ${sub.full_name}!`);
         // Update local state
@@ -289,7 +284,8 @@ export function AdminSubscriptionsDashboard() {
       action: async () => {
         setActionLoadingId(sub.id);
         try {
-          const ok = await updateSubscriptionStatus(sub.id, "pending", null, getStoredAdminPasscode());
+          const passcode = settings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+          const ok = await updateSubscriptionStatus(sub.id, "pending", null, passcode);
           if (ok) {
             toast.info(
               `Revoked access for ${sub.full_name}. Status reverted to pending and access locked.`,
@@ -320,7 +316,8 @@ export function AdminSubscriptionsDashboard() {
       action: async () => {
         setActionLoadingId(sub.id);
         try {
-          const ok = await updateSubscriptionStatus(sub.id, "rejected", null, getStoredAdminPasscode());
+          const passcode = settings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+          const ok = await updateSubscriptionStatus(sub.id, "rejected", null, passcode);
           if (ok) {
             toast.info(`Marked ${sub.full_name} as rejected. Access has been locked.`);
             setSubscriptions((prev) =>
@@ -349,7 +346,8 @@ export function AdminSubscriptionsDashboard() {
       action: async () => {
         setActionLoadingId(sub.id);
         try {
-          const ok = await deleteSubscription(sub.id, getStoredAdminPasscode());
+          const passcode = settings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+          const ok = await deleteSubscription(sub.id, passcode);
           if (ok) {
             toast.success("Subscription record permanently deleted");
             setSubscriptions((prev) => prev.filter((item) => item.id !== sub.id));
@@ -374,7 +372,8 @@ export function AdminSubscriptionsDashboard() {
       action: async () => {
         setActionLoadingId(sub.id);
         try {
-          const res = await resetSubscriptionDevice(sub.id, getStoredAdminPasscode());
+          const passcode = settings.admin_passcode || DEFAULT_SETTINGS.admin_passcode;
+          const res = await resetSubscriptionDevice(sub.id, passcode);
           if (res.success) {
             toast.success(`Device binding reset for ${sub.full_name}!`, {
               description: "The user can now log in and bind a new device.",
@@ -480,25 +479,17 @@ export function AdminSubscriptionsDashboard() {
     setSavingSettings(true);
 
     try {
-      const cleanSingleGhs = (settingsForm.single_price_ghs || "350").replace(/[^0-9.]/g, "") || "350";
-      const cleanAllGhs = (settingsForm.all_access_price_ghs || "550").replace(/[^0-9.]/g, "") || "550";
-
       const p1 = updateSiteSetting("whatsapp_number", settingsForm.whatsapp_number);
       const p2 = updateSiteSetting(
         "whatsapp_default_message",
         settingsForm.whatsapp_default_message,
       );
-      const pSingleGhs = updateSiteSetting("single_price_ghs", cleanSingleGhs);
-      const pAllGhs = updateSiteSetting("all_access_price_ghs", cleanAllGhs);
-      const p3 = updateSiteSetting("subscription_price", settingsForm.subscription_price || `GHS ${cleanSingleGhs}`);
+      const p3 = updateSiteSetting("subscription_price", settingsForm.subscription_price);
       const pAllAccess = updateSiteSetting(
         "all_access_price",
-        settingsForm.all_access_price || `GHS ${cleanAllGhs}`,
+        settingsForm.all_access_price || "$40 / GHS 550",
       );
-      const trimmedNewPasscode = settingsForm.admin_passcode.trim();
-      const p4: Promise<{ success: boolean; error?: string }> = trimmedNewPasscode
-        ? updateSiteSetting("admin_passcode", trimmedNewPasscode)
-        : Promise.resolve({ success: true });
+      const p4 = updateSiteSetting("admin_passcode", settingsForm.admin_passcode);
       const pDeviceBinding = updateSiteSetting(
         "enable_device_binding",
         settingsForm.enable_device_binding || "false",
@@ -527,12 +518,10 @@ export function AdminSubscriptionsDashboard() {
         settingsForm.canada_guide_pdf_filename || "",
       );
 
-      const [r1, r2, rSingleGhs, rAllGhs, r3, rAllAccess, r4, rDev, r5, r6, rUkGuide, rUkGuideName, rAusGuide, rAusGuideName, rCanGuide, rCanGuideName] =
+      const [r1, r2, r3, rAllAccess, r4, rDev, r5, r6, rUkGuide, rUkGuideName, rAusGuide, rAusGuideName, rCanGuide, rCanGuideName] =
         await Promise.all([
           p1,
           p2,
-          pSingleGhs,
-          pAllGhs,
           p3,
           pAllAccess,
           p4,
@@ -549,8 +538,6 @@ export function AdminSubscriptionsDashboard() {
       const failures = [
         r1,
         r2,
-        rSingleGhs,
-        rAllGhs,
         r3,
         rAllAccess,
         r4,
@@ -566,24 +553,10 @@ export function AdminSubscriptionsDashboard() {
       ].filter((r) => !r.success);
 
       if (failures.length === 0) {
-        if (trimmedNewPasscode) {
-          setStoredAdminPasscode(trimmedNewPasscode);
-        }
-        setSettings({
-          ...settingsForm,
-          single_price_ghs: cleanSingleGhs,
-          all_access_price_ghs: cleanAllGhs,
-          admin_passcode: "",
-        });
-        setSettingsForm((prev) => ({
-          ...prev,
-          single_price_ghs: cleanSingleGhs,
-          all_access_price_ghs: cleanAllGhs,
-          admin_passcode: "",
-        }));
+        setSettings(settingsForm);
         setMissingTables([]);
         toast.success(
-          "Settings saved successfully! Paystack pricing, WhatsApp support, device binding, and guide settings updated.",
+          "Settings saved successfully! WhatsApp, pricing, device binding, and guide settings updated.",
         );
       } else {
         const firstError = failures[0]?.error || "";
@@ -1103,7 +1076,7 @@ export function AdminSubscriptionsDashboard() {
               <div className="relative mt-1.5">
                 <Input
                   type={showPasscode ? "text" : "password"}
-                  placeholder="Enter admin passcode"
+                  placeholder="Enter passcode (e.g. bms-admin-2025)"
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
                   className="bg-stone-900 border-stone-700 text-white placeholder:text-stone-500 pr-10 focus:border-emerald-500"
@@ -1623,14 +1596,6 @@ export function AdminSubscriptionsDashboard() {
                               minute: "2-digit",
                             })}
                           </span>
-                          {sub.payment_provider === "paystack" && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-950/80 text-sky-300 border border-sky-800/60">
-                              <CreditCard size={10} />
-                              Paystack
-                              {sub.payment_channel ? ` · ${sub.payment_channel.replace(/_/g, " ")}` : ""}
-                              {sub.amount_paid ? ` · ${sub.amount_paid}` : ""}
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex flex-wrap items-baseline gap-2">
@@ -2325,12 +2290,11 @@ export function AdminSubscriptionsDashboard() {
           <div className="max-w-3xl bg-stone-900 border border-stone-800 rounded-2xl p-6 sm:p-8 shadow-sm">
             <div className="mb-6 pb-4 border-b border-stone-800">
               <h3 className="text-xl font-black text-white tracking-tight">
-                Paystack Payments, Pricing &amp; Support Configuration
+                WhatsApp Payment & Access Configuration
               </h3>
               <p className="text-xs text-stone-400 mt-1">
-                Paystack charges users the authoritative GHS amounts below via Edge Functions.
-                Your <code className="text-emerald-400">PAYSTACK_SECRET_KEY</code> is stored in
-                Supabase Edge Function secrets, never here.
+                Updates saved here directly control the WhatsApp chat links and modal prompts on the
+                public website.
               </p>
             </div>
 
@@ -2367,89 +2331,40 @@ export function AdminSubscriptionsDashboard() {
                 </div>
               </div>
 
-              {/* Setting 2: Authoritative Paystack GHS Charge Amounts */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-stone-950/60 border border-stone-800">
-                <div>
-                  <Label className="text-xs font-bold text-stone-200">
-                    Single Pathway Charge (GHS) *
-                  </Label>
-                  <p className="text-[11px] text-stone-500 mb-2">
-                    Exact amount Paystack charges server-side (e.g. <code className="text-emerald-400">350</code>).
-                  </p>
-                  <Input
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    value={settingsForm.single_price_ghs || "350"}
-                    onChange={(e) =>
-                      setSettingsForm({
-                        ...settingsForm,
-                        single_price_ghs: e.target.value,
-                        subscription_price: `GHS ${e.target.value}`,
-                      })
-                    }
-                    placeholder="350"
-                    className="bg-stone-950 border-stone-700 text-white font-mono text-sm focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs font-bold text-stone-200">
-                    All-Access Pass Charge (GHS) *
-                  </Label>
-                  <p className="text-[11px] text-stone-500 mb-2">
-                    Exact amount Paystack charges server-side (e.g. <code className="text-emerald-400">550</code>).
-                  </p>
-                  <Input
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    value={settingsForm.all_access_price_ghs || "550"}
-                    onChange={(e) =>
-                      setSettingsForm({
-                        ...settingsForm,
-                        all_access_price_ghs: e.target.value,
-                        all_access_price: `GHS ${e.target.value}`,
-                      })
-                    }
-                    placeholder="550"
-                    className="bg-stone-950 border-stone-700 text-white font-mono text-sm focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Setting 2a: Single Pathway Subscription Price Display */}
+              {/* Setting 2: Single Pathway Subscription Price */}
               <div>
                 <Label className="text-xs font-bold text-stone-200">
-                  Single Pathway Display Label
+                  Single Pathway Access Fee (e.g. USMLE only or UK PLAB only)
                 </Label>
                 <p className="text-xs text-stone-500 mb-2">
-                  Label shown on the plan card (e.g. &quot;GHS 350&quot;).
+                  Displayed in the subscription modal for candidates purchasing one pathway (e.g. &quot;$25 /
+                  GHS 350&quot;).
                 </p>
                 <Input
                   value={settingsForm.subscription_price}
                   onChange={(e) =>
                     setSettingsForm({ ...settingsForm, subscription_price: e.target.value })
                   }
-                  placeholder="GHS 350"
+                  placeholder="$25 / GHS 350"
                   className="bg-stone-950 border-stone-700 text-white text-sm max-w-md focus:border-emerald-500"
                 />
               </div>
 
-              {/* Setting 2b: All-Access Pass Price Display */}
+              {/* Setting 2b: All-Access Pass Price */}
               <div>
                 <Label className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
                   <Star size={13} className="fill-amber-400 text-amber-400" />
-                  All-Access Pass Display Label
+                  All-Access Pass Fee (Bundle for Both U.S. &amp; U.K. Pathways)
                 </Label>
                 <p className="text-xs text-stone-500 mb-2">
-                  Label shown on the All-Access card (e.g. &quot;GHS 550&quot;).
+                  Fee for candidates unlocking the complete platform (e.g. &quot;$40 / GHS 550&quot;).
                 </p>
                 <Input
                   value={settingsForm.all_access_price || ""}
                   onChange={(e) =>
                     setSettingsForm({ ...settingsForm, all_access_price: e.target.value })
                   }
-                  placeholder="GHS 550"
+                  placeholder="$40 / GHS 550"
                   className="bg-stone-950 border-stone-700 text-white text-sm max-w-md focus:border-emerald-500"
                 />
               </div>
@@ -3123,16 +3038,12 @@ export function AdminSubscriptionsDashboard() {
 
               {/* Setting 4: Admin Passcode */}
               <div className="pt-4 border-t border-stone-800">
-                <Label className="text-xs font-bold text-stone-200">
-                  Change Admin Portal Passcode (Optional)
-                </Label>
+                <Label className="text-xs font-bold text-stone-200">Admin Portal Passcode</Label>
                 <p className="text-xs text-stone-500 mb-2">
-                  Leave blank to keep your current passcode. For security, the current passcode is
-                  never sent back to the browser.
+                  The password used to log into this /admin/subscriptions dashboard.
                 </p>
                 <Input
-                  type="password"
-                  placeholder="Enter new passcode to change"
+                  type="text"
                   value={settingsForm.admin_passcode}
                   onChange={(e) =>
                     setSettingsForm({ ...settingsForm, admin_passcode: e.target.value })

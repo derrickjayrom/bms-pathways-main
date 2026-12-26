@@ -50,7 +50,6 @@ import { toast } from "sonner";
 import {
   getAllUploadedResources,
   validateActiveSubscription,
-  SUBSCRIPTION_UPDATED_EVENT,
   saveSubscribedSession,
   getSiteSettings,
   DEFAULT_SETTINGS,
@@ -1256,11 +1255,7 @@ export function ResourcesPage() {
     };
 
     window.addEventListener("storage", handleStorageChange);
-    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleStorageChange);
-    return () => {
-      window.removeEventListener("storage", handleStorageChange);
-      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleStorageChange);
-    };
+    return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
 
   const mergedResources = useMemo(() => {

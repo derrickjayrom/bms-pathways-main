@@ -14,6 +14,12 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Footer, Header } from "@/components/site";
 import { Toaster } from "@/components/ui/sonner";
+import { toast } from "sonner";
+import {
+  verifyPaystackPayment,
+  saveSubscribedSession,
+  notifySubscriptionUpdated,
+} from "@/lib/subscriptions";
 
 function NotFoundComponent() {
   return (
@@ -124,6 +130,64 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function PaystackCallbackListener() {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const reference = url.searchParams.get("reference") || url.searchParams.get("trxref");
+    const isCallback = url.searchParams.get("paystack_callback") === "1";
+
+    if (!reference && !isCallback) return;
+
+    // Clean query params immediately so refreshes don't re-run verification
+    url.searchParams.delete("reference");
+    url.searchParams.delete("trxref");
+    url.searchParams.delete("paystack_callback");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+
+    if (!reference) return;
+
+    const toastId = toast.loading("Confirming your Paystack payment...");
+    verifyPaystackPayment(reference)
+      .then((res) => {
+        if (res.success && res.subscription) {
+          saveSubscribedSession(res.subscription);
+          notifySubscriptionUpdated();
+          const isAll =
+            res.subscription.pathway_id === "all-pathways" ||
+            res.subscription.pathway_id === "all";
+          toast.success(
+            isAll
+              ? "Payment confirmed! All-Access Pass is now unlocked."
+              : "Payment confirmed! Your pathway access is now unlocked.",
+            {
+              id: toastId,
+              description: `Reference: ${res.subscription.reference_code}`,
+              duration: 7000,
+            },
+          );
+        } else {
+          toast.error("Payment not confirmed yet", {
+            id: toastId,
+            description:
+              res.error ||
+              "If you completed payment, click 'Already paid?' and enter your email or reference code.",
+            duration: 9000,
+          });
+        }
+      })
+      .catch(() => {
+        toast.error("Could not confirm payment right now", {
+          id: toastId,
+          description: "Please click 'Already paid?' and enter your email or reference code.",
+          duration: 9000,
+        });
+      });
+  }, []);
+
+  return null;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -140,6 +204,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <PaystackCallbackListener />
       <Header />
       <main>
         <Outlet />

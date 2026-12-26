@@ -39,6 +39,7 @@ import {
 import {
   getSiteSettings,
   validateActiveSubscription,
+  SUBSCRIPTION_UPDATED_EVENT,
   saveSubscribedSession,
   getSavedSubscriptionSession,
   clearSubscriptionSession,
@@ -157,9 +158,15 @@ export function UkPlabPathwayPage() {
 
     window.addEventListener("visibilitychange", handleRevalidate);
     window.addEventListener("focus", handleRevalidate);
+    const handleSubscriptionUpdated = () => {
+      lastCheckTime = 0;
+      handleRevalidate();
+    };
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
     return () => {
       window.removeEventListener("visibilitychange", handleRevalidate);
       window.removeEventListener("focus", handleRevalidate);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
     };
   }, []);
 

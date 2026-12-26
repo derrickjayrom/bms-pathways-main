@@ -24,6 +24,9 @@ import {
   MessageSquare,
   Trophy,
   Copy,
+  CreditCard,
+  Loader2,
+  ShieldCheck,
   Smartphone,
   Globe,
   FileText,
@@ -56,7 +59,7 @@ import { toast } from "sonner";
 import { supabase } from "@/utils/supabase";
 import {
   getSiteSettings,
-  submitSubscriptionRequest,
+  initializePaystackCheckout,
   verifySubscriptionStatus,
   validateActiveSubscription,
   hasPathwayAccess,
@@ -66,6 +69,8 @@ import {
   clearSubscriptionSession,
   getAllUploadedResources,
   triggerFileDownload,
+  notifySubscriptionUpdated,
+  SUBSCRIPTION_UPDATED_EVENT,
   type BmsSiteSettings,
   type PathwaySubscription,
   type SavedSubscriptionSession,
@@ -273,9 +278,30 @@ export function UsResidencyPathwayPage() {
 
     window.addEventListener("visibilitychange", handleRevalidate);
     window.addEventListener("focus", handleRevalidate);
+
+    const handleSubscriptionUpdated = () => {
+      lastCheckTime = 0;
+      validateActiveSubscription("us-residency").then((result) => {
+        if (result.isValid && result.subscription) {
+          setIsSubscribed(true);
+          setActiveSession({
+            id: result.subscription.id,
+            email: result.subscription.email,
+            reference_code: result.subscription.reference_code,
+            full_name: result.subscription.full_name,
+            status: result.subscription.status,
+            verified_at: new Date().toISOString(),
+            bound_device_id: result.subscription.bound_device_id,
+            pathway_id: result.subscription.pathway_id,
+          });
+        }
+      });
+    };
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
     return () => {
       window.removeEventListener("visibilitychange", handleRevalidate);
       window.removeEventListener("focus", handleRevalidate);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
     };
   }, []);
 
@@ -2063,7 +2089,7 @@ export function UsResidencyPathwayPage() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. ENHANCED SUBSCRIPTION MODAL COMPONENT (WHATSAPP GATEWAY & STATUS VERIFICATION)
+// 3. ENHANCED SUBSCRIPTION MODAL COMPONENT (AUTOMATED PAYSTACK CHECKOUT)
 // ---------------------------------------------------------------------------
 export function SubscriptionModal({
   open,
@@ -2082,13 +2108,12 @@ export function SubscriptionModal({
   pathwayId?: string;
   pathwayName?: string;
 }) {
-  const [view, setView] = useState<"subscribe" | "whatsapp_prompt" | "verify">(initialMode);
+  const [view, setView] = useState<"subscribe" | "verify">(initialMode);
   const [selectedTier, setSelectedTier] = useState<"single" | "all">("all");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [createdSub, setCreatedSub] = useState<PathwaySubscription | null>(null);
 
   // Verification state
   const [verifyQuery, setVerifyQuery] = useState("");
@@ -2102,45 +2127,46 @@ export function SubscriptionModal({
     }
   }, [open, initialMode]);
 
-  const singlePrice = siteSettings.subscription_price || "$25 / GHS 350";
-  const allAccessPrice = siteSettings.all_access_price || "$40 / GHS 550";
+  const singleGhsValue = siteSettings.single_price_ghs || "350";
+  const allAccessGhsValue = siteSettings.all_access_price_ghs || "550";
+  const singlePrice = siteSettings.subscription_price || `GHS ${singleGhsValue}`;
+  const allAccessPrice = siteSettings.all_access_price || `GHS ${allAccessGhsValue}`;
 
-  // Handle new request
-  const handleSubmitSubscription = async (e: React.FormEvent) => {
+  // Start automated Paystack Checkout (MoMo / Card / Bank Transfer)
+  const handleStartPaystackCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !name.trim() || !phone.trim()) {
-      toast.error("Please enter your name, email, and WhatsApp phone number.");
+    if (!email.trim() || !name.trim()) {
+      toast.error("Please enter your full name and email address.");
       return;
     }
 
-    const chosenPathwayId = selectedTier === "all" ? "all-pathways" : pathwayId || "us-residency";
     setSubmitting(true);
     try {
-      const res = await submitSubscriptionRequest({
+      const res = await initializePaystackCheckout({
         fullName: name,
         email,
         phoneWhatsApp: phone,
-        pathwayId: chosenPathwayId,
+        pathwayId: selectedTier === "all" ? "all-pathways" : pathwayId || "us-residency",
+        tier: selectedTier,
       });
 
-      if (res.success && res.data) {
-        setCreatedSub(res.data);
-        setView("whatsapp_prompt");
-        toast.success(`Request submitted! Reference: ${res.data.reference_code}`);
+      if (res.success && res.authorization_url) {
+        toast.info("Redirecting to Paystack secure checkout...");
+        window.location.href = res.authorization_url;
       } else {
-        toast.error(res.error || "Failed to submit subscription request. Please try again.");
+        toast.error(res.error || "Could not start Paystack checkout. Please try again.");
       }
     } catch (err) {
       console.error(err);
-      toast.error("An unexpected error occurred while connecting to database.");
+      toast.error("An unexpected error occurred while connecting to Paystack.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Handle verification check
+  // Handle verification check for returning subscribers
   const handleVerify = async (queryParam?: string) => {
-    const q = (queryParam || verifyQuery || (createdSub?.email ?? "")).trim();
+    const q = (queryParam || verifyQuery || "").trim();
     if (!q) {
       toast.error("Please enter your email address or reference code.");
       return;
@@ -2152,11 +2178,12 @@ export function SubscriptionModal({
 
       if (res.status === "approved" && res.subscription) {
         saveSubscribedSession(res.subscription);
+        notifySubscriptionUpdated();
         const isAll =
           res.subscription.pathway_id === "all-pathways" || res.subscription.pathway_id === "all";
-        toast.success("Payment verified! Access is now unlocked.", {
+        toast.success("Access verified! Content is now unlocked.", {
           description: isAll
-            ? "⭐ All-Access Pass active: You have full access to all pathways (U.S., U.K., Australia & Canada)!"
+            ? "All-Access Pass active: You have full access to all pathways (U.S., U.K., Australia & Canada)."
             : `Welcome to the ${pathwayName} Roadmap & Complete Guide.`,
         });
         onSuccess(res.subscription);
@@ -2171,19 +2198,17 @@ export function SubscriptionModal({
         toast.error("Security Alert: Device Mismatch", {
           description:
             res.errorMessage ||
-            `This subscription code is already registered to ${res.boundDeviceName || "another device"}. Sharing accounts across multiple users is strictly prohibited. If you switched devices, contact BMS administration on WhatsApp.`,
+            `This subscription is already registered to ${res.boundDeviceName || "another device"}. If you switched devices, contact BMS support on WhatsApp.`,
           duration: 12000,
         });
       } else if (res.status === "pending") {
         setVerifyPendingSub(res.subscription || null);
-        toast.info("Payment pending admin verification", {
+        toast.info("Payment not confirmed yet", {
           description:
-            "If you have already sent payment on WhatsApp, please give our admin a moment to confirm receipt.",
+            "If you just approved Mobile Money or card payment, wait a few seconds and click Verify again.",
         });
       } else if (res.status === "rejected") {
-        toast.error(
-          "This subscription request was marked as rejected. Please contact admin on WhatsApp.",
-        );
+        toast.error("This subscription was revoked or rejected. Please contact BMS support.");
       } else {
         toast.error(
           res.errorMessage || "No subscription record found for this email or reference code.",
@@ -2197,45 +2222,22 @@ export function SubscriptionModal({
     }
   };
 
-  // Generated WhatsApp chat link
-  const isCreatedAllAccess = createdSub
-    ? createdSub.pathway_id === "all-pathways" || createdSub.pathway_id === "all"
-    : selectedTier === "all";
-
-  const chosenPrice = isCreatedAllAccess ? allAccessPrice : singlePrice;
-  const chosenTierLabel = isCreatedAllAccess
-    ? "All-Access Pass (All Pathways: U.S., U.K., Australia & Canada)"
-    : `${pathwayName} Only`;
-
-  const customTemplateMessage = isCreatedAllAccess
-    ? "Hello BMS! I would like to activate my subscription for the All-Access Pass (All Pathways: U.S., U.K., Australia & Canada) [{price}]. My reference code is: {code} and email: {email}."
-    : "Hello BMS! I would like to activate my subscription for the {pathway} Roadmap & Complete Guide [{price}]. My reference code is: {code} and email: {email}.";
-
-  const whatsAppUrl = createdSub
-    ? buildWhatsAppLink(siteSettings.whatsapp_number, customTemplateMessage, {
-        code: createdSub.reference_code,
-        email: createdSub.email,
-        name: createdSub.full_name,
-        pathway: pathwayName,
-        price: chosenPrice,
-      })
-    : buildWhatsAppLink(siteSettings.whatsapp_number, customTemplateMessage, {
-        code: "PENDING",
-        email: email || "student@example.com",
-        name: name || "Student",
-        pathway: pathwayName,
-        price: chosenPrice,
-      });
-
-  const handleCopyCode = (code: string) => {
-    navigator.clipboard.writeText(code);
-    toast.success("Reference code copied to clipboard!");
-  };
+  const supportWhatsAppUrl = buildWhatsAppLink(
+    siteSettings.whatsapp_number,
+    siteSettings.whatsapp_default_message ||
+      "Hello BMS! I need help with my pathway subscription. Email: {email}.",
+    {
+      code: verifyPendingSub?.reference_code || "SUPPORT",
+      email: verifyPendingSub?.email || email || "Not provided",
+      name: verifyPendingSub?.full_name || name || "Student",
+      pathway: pathwayName,
+    },
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md p-6 sm:p-8 rounded-2xl">
-        {/* VIEW 1: SUBSCRIBE FORM */}
+        {/* VIEW 1: AUTOMATED PAYSTACK CHECKOUT */}
         {view === "subscribe" && (
           <div>
             <DialogHeader>
@@ -2246,15 +2248,15 @@ export function SubscriptionModal({
                 Unlock Pathway &amp; Official Guide
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground pt-1 leading-relaxed">
-                Choose to unlock this pathway individually, or get the All-Access Pass for all
-                international medical roadmaps (U.S., U.K., Australia &amp; Canada).
+                Pay securely with Mobile Money (MTN, Telecel, AT) or card via Paystack. Your access
+                unlocks automatically as soon as payment succeeds.
               </DialogDescription>
             </DialogHeader>
 
             {/* TIER SELECTION CARDS */}
             <div className="mt-4 space-y-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Select Your Plan:
+                Select Your Plan (One-Time Lifetime Access):
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {/* Option A: Single Pathway */}
@@ -2267,7 +2269,7 @@ export function SubscriptionModal({
                       : "border-stone-200 hover:border-stone-300 bg-white"
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-bold text-stone-900">Single Pathway</span>
                     <span className="font-extrabold text-[#10B981] text-xs font-mono">
                       {singlePrice}
@@ -2289,9 +2291,9 @@ export function SubscriptionModal({
                   }`}
                 >
                   <div className="absolute -top-2.5 right-2 bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full shadow-xs">
-                    ★ Best Value
+                    Best Value
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-bold text-stone-900">All-Access Pass</span>
                     <span className="font-extrabold text-amber-600 text-xs font-mono">
                       {allAccessPrice}
@@ -2304,7 +2306,7 @@ export function SubscriptionModal({
               </div>
             </div>
 
-            <form onSubmit={handleSubmitSubscription} className="space-y-3 mt-4">
+            <form onSubmit={handleStartPaystackCheckout} className="space-y-3 mt-4">
               <div>
                 <Label htmlFor="sub-name" className="text-xs font-bold text-foreground">
                   Full Name *
@@ -2333,28 +2335,24 @@ export function SubscriptionModal({
                   className="mt-1"
                 />
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Used to verify your access on this and other devices.
+                  Used for your Paystack receipt and restoring access on any device.
                 </p>
               </div>
 
               <div>
                 <Label htmlFor="sub-phone" className="text-xs font-bold text-foreground">
-                  WhatsApp Phone Number (with Country Code) *
+                  Phone Number (Optional)
                 </Label>
                 <Input
                   id="sub-phone"
                   placeholder="+233 24 000 0000"
-                  required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   className="mt-1"
                 />
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  We use this to verify your payment and provide support.
-                </p>
               </div>
 
-              <div className="pt-2">
+              <div className="pt-2 space-y-2">
                 <Button
                   type="submit"
                   disabled={submitting}
@@ -2364,137 +2362,50 @@ export function SubscriptionModal({
                       : "bg-[#10B981] hover:bg-[#059669]"
                   }`}
                 >
-                  {submitting
-                    ? "Submitting Request..."
-                    : selectedTier === "all"
-                      ? `Continue to Pay All-Access (${allAccessPrice})`
-                      : `Continue to Pay (${singlePrice})`}
-                  <ArrowRight className="ml-1.5 size-4" />
+                  {submitting ? (
+                    <>
+                      <Loader2 className="mr-1.5 size-4 animate-spin" />
+                      Connecting to Paystack...
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="mr-1.5 size-4" />
+                      {selectedTier === "all"
+                        ? `Pay GHS ${allAccessGhsValue} with Paystack`
+                        : `Pay GHS ${singleGhsValue} with Paystack`}
+                      <ArrowRight className="ml-1.5 size-4" />
+                    </>
+                  )}
                 </Button>
+
+                <p className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                  <ShieldCheck size={13} className="text-[#10B981]" />
+                  Secured by Paystack · Mobile Money &amp; Cards · Instant Unlock
+                </p>
               </div>
             </form>
 
-            <div className="mt-4 pt-3 border-t border-border/70 text-center">
+            <div className="mt-4 pt-3 border-t border-border/70 flex flex-col items-center gap-2 text-center">
               <button
                 type="button"
                 onClick={() => setView("verify")}
                 className="text-xs text-muted-foreground hover:text-foreground font-semibold underline underline-offset-4 cursor-pointer"
               >
-                Already subscribed or paid? Enter email to verify access
+                Already paid? Enter email to restore access
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* VIEW 2: WHATSAPP PAYMENT INSTRUCTIONS */}
-        {view === "whatsapp_prompt" && createdSub && (
-          <div className="space-y-4">
-            <DialogHeader>
-              <div className="size-11 rounded-xl bg-emerald-100 flex items-center justify-center text-[#10B981] mb-2 shadow-xs">
-                <Smartphone className="size-6" />
-              </div>
-              <DialogTitle className="text-xl font-black text-foreground">
-                Confirm Payment on WhatsApp
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground pt-1">
-                Your request has been recorded! Follow the quick steps below to activate your
-                account.
-              </DialogDescription>
-            </DialogHeader>
-
-            {/* Reference Code Card */}
-            <div className="bg-stone-50 border border-stone-200/90 rounded-xl p-3.5 text-center">
-              <div className="flex items-center justify-center gap-1.5 mb-1.5">
-                {isCreatedAllAccess ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                    <Star size={11} className="fill-amber-500 text-amber-600" />
-                    All-Access Pass ({allAccessPrice})
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                    <CheckCircle2 size={11} className="text-[#10B981]" />
-                    {pathwayName} ({singlePrice})
-                  </span>
-                )}
-              </div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Your Reference Code
-              </span>
-              <div className="flex items-center justify-center gap-2 mt-1">
-                <span className="font-mono text-xl font-black text-[#10B981]">
-                  {createdSub.reference_code}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleCopyCode(createdSub.reference_code)}
-                  className="h-8 w-8 text-stone-500 hover:text-foreground"
-                  title="Copy reference code"
-                >
-                  <Copy size={14} />
-                </Button>
-              </div>
-            </div>
-
-            {/* Steps */}
-            <div className="space-y-2.5 text-xs text-stone-700 bg-emerald-50/50 border border-emerald-100 rounded-xl p-3.5">
-              <div className="flex items-start gap-2.5">
-                <span className="size-5 rounded-full bg-[#10B981] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
-                  1
-                </span>
-                <p>
-                  Click below to message our admin on WhatsApp with reference code:{" "}
-                  <strong>{createdSub.reference_code}</strong> for{" "}
-                  <strong>{chosenTierLabel}</strong>.
-                </p>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <span className="size-5 rounded-full bg-[#10B981] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
-                  2
-                </span>
-                <p>
-                  Complete your payment of <strong>{chosenPrice}</strong> via Mobile Money or Bank
-                  Transfer as instructed in the chat.
-                </p>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <span className="size-5 rounded-full bg-[#10B981] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
-                  3
-                </span>
-                <p>
-                  Admin will approve your account. Once done, click{" "}
-                  <strong>&quot;Check My Status&quot;</strong> below to start!
-                </p>
-              </div>
-            </div>
-
-            {/* CTA Buttons */}
-            <div className="space-y-2 pt-1">
               <a
-                href={whatsAppUrl}
+                href={supportWhatsAppUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold h-11 px-4 rounded-xl text-sm shadow-md transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-emerald-700"
               >
-                <MessageSquare size={17} />
-                Chat on WhatsApp to Pay ({chosenPrice})
+                <MessageSquare size={12} /> Need help? WhatsApp support
               </a>
-
-              <Button
-                type="button"
-                variant="outline"
-                disabled={verifying}
-                onClick={() => handleVerify(createdSub.email)}
-                className="w-full border-stone-300 font-bold h-10 rounded-xl text-xs hover:bg-stone-100"
-              >
-                {verifying ? "Checking Status in Supabase..." : "Check My Payment Status Now"}
-              </Button>
             </div>
           </div>
         )}
 
-        {/* VIEW 3: VERIFY EXISTING SUBSCRIPTION */}
+        {/* VIEW 2: VERIFY EXISTING SUBSCRIPTION */}
         {view === "verify" && (
           <div>
             <DialogHeader>
@@ -2502,10 +2413,10 @@ export function SubscriptionModal({
                 <CheckCircle2 className="size-6" />
               </div>
               <DialogTitle className="text-xl font-black text-foreground">
-                Verify Your Subscription
+                Restore Your Access
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground pt-1">
-                Enter your email address or BMS reference code to restore your access.
+                Enter the email address or reference code used for your Paystack payment.
               </DialogDescription>
             </DialogHeader>
 
@@ -2522,7 +2433,7 @@ export function SubscriptionModal({
                 </Label>
                 <Input
                   id="verify-email"
-                  placeholder="e.g. ama.mensah@example.com or BMS-XXXX"
+                  placeholder="e.g. ama.mensah@example.com or BMS-XXXXXX"
                   required
                   value={verifyQuery}
                   onChange={(e) => setVerifyQuery(e.target.value)}
@@ -2533,25 +2444,17 @@ export function SubscriptionModal({
               {verifyPendingSub && (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-2">
                   <p className="font-semibold">
-                    Payment Pending: Request <strong>{verifyPendingSub.reference_code}</strong> is
-                    currently waiting for admin confirmation.
+                    Payment Pending: Reference <strong>{verifyPendingSub.reference_code}</strong> is
+                    not confirmed yet. If you just completed payment, wait a few seconds and click
+                    Verify again.
                   </p>
                   <a
-                    href={buildWhatsAppLink(
-                      siteSettings.whatsapp_number,
-                      siteSettings.whatsapp_default_message,
-                      {
-                        code: verifyPendingSub.reference_code,
-                        email: verifyPendingSub.email,
-                        name: verifyPendingSub.full_name,
-                        pathway: pathwayName,
-                      },
-                    )}
+                    href={supportWhatsAppUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 font-bold text-emerald-700 underline"
                   >
-                    <MessageSquare size={13} /> Message Admin on WhatsApp to speed up approval
+                    <MessageSquare size={13} /> Need help? Contact support on WhatsApp
                   </a>
                 </div>
               )}
@@ -2565,7 +2468,7 @@ export function SubscriptionModal({
               </Button>
             </form>
 
-            <div className="mt-4 pt-3 border-t border-border/70 text-center">
+            <div className="mt-4 pt-3 border-t border-border/70 flex flex-col items-center gap-2 text-center">
               <button
                 type="button"
                 onClick={() => setView("subscribe")}
@@ -2573,6 +2476,14 @@ export function SubscriptionModal({
               >
                 Need to start a new subscription? Click here
               </button>
+              <a
+                href={supportWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-emerald-700"
+              >
+                <MessageSquare size={12} /> Need help? WhatsApp support
+              </a>
             </div>
           </div>
         )}

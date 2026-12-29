@@ -261,15 +261,23 @@ function FeedbackSection() {
           <h2 className="mt-3 text-2xl font-bold text-primary-foreground">
             What members are saying
           </h2>
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            className={cn(
+              "mt-6 grid gap-4",
+              testimonials.length === 2 && "sm:grid-cols-2",
+              testimonials.length >= 3 && "sm:grid-cols-2 lg:grid-cols-3",
+            )}
+          >
             {testimonials.map((t) => (
               <figure
                 key={t.name}
                 className="rounded-lg border border-primary-foreground/10 bg-primary-foreground/[.05] p-5"
               >
                 <Quote className="text-gold" size={20} />
-                <blockquote className="mt-3 text-sm leading-6 text-primary-foreground/80">
-                  {t.quote}
+                <blockquote className="mt-3 space-y-3 text-sm leading-6 text-primary-foreground/80">
+                  {t.quote.split("\n\n").map((paragraph, idx) => (
+                    <p key={idx}>{paragraph}</p>
+                  ))}
                 </blockquote>
                 <figcaption className="mt-4 border-t border-primary-foreground/10 pt-3">
                   <p className="text-sm font-semibold text-primary-foreground">{t.name}</p>

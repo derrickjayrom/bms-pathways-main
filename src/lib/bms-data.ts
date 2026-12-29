@@ -223,22 +223,10 @@ export const resources: MedicalResource[] = [
 
 export const testimonials = [
   {
-    name: "Dr. Ama Mensah",
-    role: "Medical Officer",
+    name: "Dr. Jochebed Sutherland",
+    role: "Participant Feedback",
     quote:
-      "BMS gave me clarity I wish I'd had in medical school. The mentorship reshaped how I think about my career.",
-  },
-  {
-    name: "Kojo Asare",
-    role: "Medical Student, UGMS",
-    quote:
-      "The exposure sessions opened doors I didn't know existed. I found my research path through the community.",
-  },
-  {
-    name: "Abena Owusu",
-    role: "Public Health Trainee",
-    quote:
-      "Honest conversations with mentors helped me move from uncertainty to a clear, realistic roadmap.",
+      "For the first BMS seminar, I liked that we explored two different pathways at the same time. I also appreciated that the Ghana route was covered, as not many seminars focus on that. It was great to be given two different perspectives in one sitting.\n\nHaving both perspectives enables the audience to take away lessons from whichever pathway aligns more closely with their own story or journey.",
   },
 ];
 

@@ -8,10 +8,7 @@ import {
   FlaskConical,
   Globe,
   GraduationCap,
-  Handshake,
   HeartHandshake,
-  Lightbulb,
-  Microscope,
   Presentation,
   Sparkles,
   Stethoscope,
@@ -155,30 +152,10 @@ export const team: TeamMember[] = [
 ];
 export const events = [
   {
-    title: "Careers Beyond the Clinic",
-    type: "Career Development",
-    date: "October 2026",
-    icon: Compass,
-  },
-  { title: "Research Without Borders", type: "Research", date: "November 2026", icon: Microscope },
-  { title: "Mentorship Match Night", type: "Mentorship", date: "December 2026", icon: Handshake },
-  {
-    title: "The Confident Communicator",
-    type: "Workshops",
+    title: "BMS Second Seminar",
+    type: "Seminars",
     date: "January 2027",
     icon: Presentation,
-  },
-  {
-    title: "Healthcare Innovation Forum",
-    type: "Seminars",
-    date: "February 2027",
-    icon: Lightbulb,
-  },
-  {
-    title: "Building Your Clinical Portfolio",
-    type: "Career Development",
-    date: "March 2027",
-    icon: GraduationCap,
   },
 ];
 export interface MedicalResource {

@@ -321,14 +321,24 @@ export const resourceCards: ResourceCardItem[] = [
   },
 ];
 
-export const pathwayCategories = [
+export interface PathwayCategoryItem {
+  number: string;
+  title: string;
+  icon: LucideIcon;
+  description: string;
+  href: string;
+  search?: Record<string, string> | undefined;
+}
+
+export const pathwayCategories: PathwayCategoryItem[] = [
   {
     number: "01",
     title: "Residency & Specialization",
     icon: Target,
     description:
       "Explore medical specialties, residency pathways and postgraduate clinical training.",
-    href: "/programs",
+    href: "/resources",
+    search: { category: "Ghana Residency" },
   },
   {
     number: "02",

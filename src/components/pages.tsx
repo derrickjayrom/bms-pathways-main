@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, type FormEvent, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowRight,
   Binoculars,
@@ -365,12 +365,22 @@ export function HomePage() {
                     </p>
                   </div>
                   <div className="mt-8">
-                    <Link
-                      to={pathway.href}
-                      className="inline-flex items-center text-sm font-semibold text-foreground hover:text-[#10B981] transition-colors"
-                    >
-                      Learn More <ArrowRight className="ml-1.5 size-4" />
-                    </Link>
+                    {pathway.search ? (
+                      <Link
+                        to={pathway.href}
+                        search={pathway.search}
+                        className="inline-flex items-center text-sm font-semibold text-foreground hover:text-[#10B981] transition-colors"
+                      >
+                        Learn More <ArrowRight className="ml-1.5 size-4" />
+                      </Link>
+                    ) : (
+                      <Link
+                        to={pathway.href}
+                        className="inline-flex items-center text-sm font-semibold text-foreground hover:text-[#10B981] transition-colors"
+                      >
+                        Learn More <ArrowRight className="ml-1.5 size-4" />
+                      </Link>
+                    )}
                   </div>
                 </div>
               );
@@ -1302,7 +1312,13 @@ export function ResourcesPage() {
     () => ["All", ...Array.from(new Set(mergedResources.map((r) => r.cat)))],
     [mergedResources],
   );
-  const [active, setActive] = useState("All");
+  const search = useSearch({ strict: false }) as { category?: string | undefined };
+  const [active, setActive] = useState(() => search?.category || "All");
+  useEffect(() => {
+    if (search?.category) {
+      setActive(search.category);
+    }
+  }, [search?.category]);
   const [query, setQuery] = useState("");
   const shown = useMemo(
     () =>

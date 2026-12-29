@@ -205,7 +205,7 @@ export const resources: MedicalResource[] = [
   },
   {
     title: "Complete UK Postgraduate Studies Pathway Guide",
-    cat: "International Pathways",
+    cat: "Postgraduate Training",
     type: "Interactive Guide",
     href: "/career-exploration/uk-residency",
     badge: "Interactive Roadmap",
@@ -240,7 +240,6 @@ export const resources: MedicalResource[] = [
     fileSize: "361 KB",
     isGated: true,
   },
-  { title: "The Standout Medical CV", cat: "CV & Interview", type: "Toolkit" },
   { title: "Research Starter Pack", cat: "Research", type: "Workbook" },
   { title: "Writing Your First Abstract", cat: "Research", type: "Guide" },
 ];
@@ -275,6 +274,7 @@ export interface ResourceCardItem {
   buttonText: string;
   href: string;
   interests?: { label: string; href: string }[] | undefined;
+  comingSoon?: boolean | undefined;
 }
 
 export const resourceCards: ResourceCardItem[] = [
@@ -299,8 +299,9 @@ export const resourceCards: ResourceCardItem[] = [
     icon: Sparkles,
     description:
       "Discover scholarships, electives, research opportunities, conferences, programs and other opportunities.",
-    buttonText: "Explore Opportunities",
+    buttonText: "Coming Soon",
     href: "/events",
+    comingSoon: true,
   },
   {
     title: "Resources",

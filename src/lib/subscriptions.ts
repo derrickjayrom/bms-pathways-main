@@ -726,6 +726,28 @@ export async function uploadAnyResourceFile(
   }
 }
 
+function normalizeResourceCategory(item: BmsResourceItem): BmsResourceItem {
+  const titleLower = (item.title || "").toLowerCase();
+  const catLower = (item.category || "").toLowerCase().trim();
+
+  if (
+    titleLower.includes("uk postgraduate") ||
+    catLower === "uk postgraduate" ||
+    item.pathway_id === "uk-postgraduate"
+  ) {
+    return { ...item, category: "Postgraduate Training" };
+  }
+
+  if (
+    (titleLower.includes("ghana") && titleLower.includes("residency")) ||
+    titleLower.includes("ophthalmology")
+  ) {
+    return { ...item, category: "Ghana Residency" };
+  }
+
+  return item;
+}
+
 export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
   try {
     if (!supabase) return [];
@@ -738,7 +760,7 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
         .order("created_at", { ascending: false });
 
       if (!tableErr && Array.isArray(tableData) && tableData.length > 0) {
-        return tableData as BmsResourceItem[];
+        return (tableData as BmsResourceItem[]).map(normalizeResourceCategory);
       }
     } catch {
       // Table may not exist yet, continue to settings fallback
@@ -828,7 +850,7 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
         const defaultUkPrimary: BmsResourceItem = {
           id: "primary-uk-guide",
           title: "Complete UK Postgraduate Studies Pathway Guide",
-          category: "UK Postgraduate",
+          category: "Postgraduate Training",
           resource_type: "Complete Guide",
           description:
             "A practical step-by-step guide from preparing your documents to university admission in the UK.",
@@ -966,7 +988,7 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
       };
     });
 
-    return sanitizedList;
+    return sanitizedList.map(normalizeResourceCategory);
   } catch (err) {
     console.warn("Error fetching uploaded resources:", err);
     return [];

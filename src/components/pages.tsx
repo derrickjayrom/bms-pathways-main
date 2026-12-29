@@ -145,8 +145,15 @@ export function HomePage() {
                   className="rounded-xl border border-border/70 bg-card p-8 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow"
                 >
                   <div>
-                    <div className="size-12 rounded-lg bg-stone-100 flex items-center justify-center text-[#10B981] mb-6">
-                      <Icon className="size-6" />
+                    <div className="flex items-center justify-between mb-6">
+                      <div className="size-12 rounded-lg bg-stone-100 flex items-center justify-center text-[#10B981]">
+                        <Icon className="size-6" />
+                      </div>
+                      {card.comingSoon && (
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          Coming Soon
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-xl font-bold text-foreground">{card.title}</h3>
                     <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
@@ -174,7 +181,11 @@ export function HomePage() {
                     )}
                   </div>
                   <div className="mt-8">
-                    {card.href.startsWith("#") ? (
+                    {card.comingSoon ? (
+                      <span className="inline-flex items-center text-sm font-semibold text-muted-foreground">
+                        {card.buttonText}
+                      </span>
+                    ) : card.href.startsWith("#") ? (
                       <a
                         href={card.href}
                         className="inline-flex items-center text-sm font-semibold text-foreground hover:text-[#10B981] transition-colors"

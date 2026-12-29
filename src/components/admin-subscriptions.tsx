@@ -1916,6 +1916,7 @@ export function AdminSubscriptionsDashboard() {
                       <option value="U.K. PLAB">🇬🇧 U.K. PLAB</option>
                       <option value="U.S. Residency">🇺🇸 U.S. Residency</option>
                       <option value="Australia AMC">🇦🇺 Australia AMC</option>
+                      <option value="Ghana Residency">🇬🇭 Ghana Residency</option>
                       <option value="Exam Preparation">Exam Preparation</option>
                       <option value="CV & Interview">CV & Interview</option>
                       <option value="Research & Publications">Research & Publications</option>

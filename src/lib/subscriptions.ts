@@ -82,6 +82,9 @@ export function getLocalGuideFallback(filename?: string, pathwayId?: string): st
   const f = (filename || "").toLowerCase();
   const p = (pathwayId || "").toLowerCase();
 
+  if (p.includes("obgyn") || f.includes("obgyn") || p.includes("ghana") || f.includes("ghana")) {
+    return "/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf";
+  }
   if (p.includes("postgrad") || f.includes("postgrad") || p.includes("uk-pg") || p.includes("pg")) {
     return "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
   }
@@ -113,6 +116,9 @@ export function extractStoragePath(url: string, filename?: string): string {
     if (url.startsWith("guides/")) return url;
   }
   const f = (filename || url || "").toLowerCase();
+  if (f.includes("obgyn") || f.includes("ghana") || f.includes("obstetrics") || f.includes("gynaecology")) {
+    return "guides/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf";
+  }
   if (f.includes("postgrad") || f.includes("uk-pg") || f.includes("uk") || f.includes("plab")) {
     return "guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
   }
@@ -153,6 +159,10 @@ export async function getSecureDownloadUrl(
     }
   }
 
+  if (rawUrl.startsWith("/")) {
+    return { success: true, downloadUrl: rawUrl };
+  }
+
   // 2. Extract storage path and request temporary signed URL (expires in 120 seconds)
   const storagePath = extractStoragePath(rawUrl, filename);
 
@@ -169,7 +179,9 @@ export async function getSecureDownloadUrl(
         console.warn(`Could not generate signed URL for "${storagePath}":`, error.message);
         // Try fallback storage paths if standard one had NoSuchKey
         const altPaths: string[] = [];
-        if (storagePath.toLowerCase().includes("canada") || storagePath.toLowerCase().includes("carms")) {
+        if (storagePath.toLowerCase().includes("obgyn") || storagePath.toLowerCase().includes("ghana")) {
+          altPaths.push("guides/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf");
+        } else if (storagePath.toLowerCase().includes("canada") || storagePath.toLowerCase().includes("carms")) {
           altPaths.push("guides/BMS-Canada-Residency-Pathway-Guide.pdf", "guides/BMS_Canada_IMG_Residency_Pathway_Guide.pdf");
         } else if (storagePath.toLowerCase().includes("australia") || storagePath.toLowerCase().includes("amc")) {
           altPaths.push("guides/BMS-Australia-AMC-Pathway-Guide.pdf", "guides/BMS_AMC_Standard_Pathway_COMPLETE_GUIDE.pdf");

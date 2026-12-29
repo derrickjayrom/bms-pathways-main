@@ -230,6 +230,16 @@ export const resources: MedicalResource[] = [
     description:
       "Official roadmap for IMGs: PMQ check, physiciansapply.ca, credential verification, MCCQE Part I, NAC OSCE, provincial eligibility, and CaRMS match.",
   },
+  {
+    title: "Obstetrics & Gynaecology Residency in Ghana",
+    cat: "Ghana Residency",
+    type: "Complete Guide",
+    description:
+      "A step-by-step guide for medical students and early-career doctors covering GCPS & WACS eligibility, Primary Examination, RIS & WACS registration, GCPS interview, accredited training centres, Membership (3 yrs), and Fellowship (2 yrs).",
+    directUrl: "/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf",
+    fileSize: "361 KB",
+    isGated: true,
+  },
   { title: "The Standout Medical CV", cat: "CV & Interview", type: "Toolkit" },
   { title: "Research Starter Pack", cat: "Research", type: "Workbook" },
   { title: "Writing Your First Abstract", cat: "Research", type: "Guide" },

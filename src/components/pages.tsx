@@ -36,6 +36,13 @@ import { cn } from "@/lib/utils";
 import { CTA, IconCard, PageIntro, SectionHeading } from "@/components/site";
 import { ProtectedPdfViewer } from "@/components/protected-pdf-viewer";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   events,
   mentorStories,
   pathwayCategories,
@@ -45,6 +52,7 @@ import {
   resources,
   team,
   type MedicalResource,
+  type MentorStory,
 } from "@/lib/bms-data";
 import { supabase } from "@/utils/supabase";
 import { toast } from "sonner";
@@ -61,6 +69,8 @@ import {
 import { SubscriptionModal } from "@/components/career-exploration";
 
 export function HomePage() {
+  const [activeStory, setActiveStory] = useState<MentorStory | null>(null);
+
   return (
     <>
       {/* 1. HERO SECTION */}
@@ -450,12 +460,22 @@ export function HomePage() {
                 </div>
 
                 <div className="mt-6 pt-4">
-                  <Link
-                    to={story.href}
-                    className="inline-flex items-center text-sm font-semibold text-[#10B981] hover:underline"
-                  >
-                    Read Experience <ArrowRight className="ml-1.5 size-4" />
-                  </Link>
+                  {story.article ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveStory(story)}
+                      className="inline-flex items-center text-sm font-semibold text-[#10B981] hover:underline cursor-pointer"
+                    >
+                      Read Experience <ArrowRight className="ml-1.5 size-4" />
+                    </button>
+                  ) : (
+                    <Link
+                      to={story.href}
+                      className="inline-flex items-center text-sm font-semibold text-[#10B981] hover:underline"
+                    >
+                      Read Experience <ArrowRight className="ml-1.5 size-4" />
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
@@ -535,6 +555,175 @@ export function HomePage() {
           </Button>
         </div>
       </section>
+
+      {/* EXPERIENCE ARTICLE READER MODAL */}
+      <Dialog
+        open={Boolean(activeStory?.article)}
+        onOpenChange={(open) => {
+          if (!open) setActiveStory(null);
+        }}
+      >
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl border-border/80">
+          {activeStory?.article && (
+            <div>
+              {/* Header Banner */}
+              <div className="bg-[#0B192C] text-white px-6 py-8 sm:px-9 sm:py-10">
+                <p className="text-[11px] font-bold uppercase tracking-widest text-[#10B981]">
+                  {activeStory.article.eyebrow}
+                </p>
+                <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-white/70">
+                  {activeStory.article.series}
+                </p>
+                <DialogHeader className="mt-4 text-left space-y-2">
+                  <DialogTitle className="text-2xl sm:text-3xl font-extrabold leading-tight text-white">
+                    {activeStory.article.title}
+                  </DialogTitle>
+                  <DialogDescription className="text-base sm:text-lg font-medium text-[#10B981]">
+                    {activeStory.article.subtitle}
+                  </DialogDescription>
+                </DialogHeader>
+              </div>
+
+              {/* Article Body */}
+              <div className="px-6 py-7 sm:px-9 sm:py-8 space-y-7 text-foreground bg-background">
+                {/* Metadata Table */}
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <table className="w-full text-sm">
+                    <tbody className="divide-y divide-border">
+                      {activeStory.article.meta.map((row, idx) => (
+                        <tr
+                          key={row.label}
+                          className={idx % 2 === 0 ? "bg-slate-50/90" : "bg-background"}
+                        >
+                          <th className="w-36 sm:w-44 px-4 py-2.5 text-left font-bold text-[#0B192C]">
+                            {row.label}
+                          </th>
+                          <td className="px-4 py-2.5 text-muted-foreground">{row.value}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Lead */}
+                <p className="text-base font-medium leading-relaxed text-foreground">
+                  {activeStory.article.lead}
+                </p>
+
+                {/* Sections */}
+                {activeStory.article.sections.map((section) => (
+                  <section key={section.heading} className="space-y-4">
+                    <h3 className="text-base sm:text-lg font-extrabold uppercase tracking-wide text-[#0B192C] border-b-2 border-[#10B981] pb-1.5">
+                      {section.heading}
+                    </h3>
+
+                    {section.paragraphs?.map((para, i) => (
+                      <p
+                        key={i}
+                        className="text-sm sm:text-[15px] leading-7 text-muted-foreground"
+                      >
+                        {para}
+                      </p>
+                    ))}
+
+                    {section.quote && (
+                      <blockquote className="rounded-r-xl border-l-4 border-[#10B981] bg-[#ECFDF5] px-5 py-4 space-y-2">
+                        <p className="text-sm sm:text-base font-bold italic leading-relaxed text-[#0B192C]">
+                          {section.quote.text}
+                        </p>
+                        <footer className="text-right text-xs font-bold text-[#059669]">
+                          {section.quote.attribution}
+                        </footer>
+                      </blockquote>
+                    )}
+
+                    {section.subsections?.map((sub) => (
+                      <div key={sub.heading} className="space-y-2.5 pt-1">
+                        <h4 className="text-sm sm:text-base font-bold text-[#0B192C]">
+                          {sub.heading}
+                        </h4>
+                        {sub.paragraphs?.map((para, i) => (
+                          <p
+                            key={i}
+                            className="text-sm sm:text-[15px] leading-7 text-muted-foreground"
+                          >
+                            {para}
+                          </p>
+                        ))}
+                        {sub.orderedList && (
+                          <ol className="list-decimal list-inside space-y-1.5 pl-1 text-sm sm:text-[15px] leading-7 text-muted-foreground">
+                            {sub.orderedList.map((item) => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ol>
+                        )}
+                        {sub.bulletList && (
+                          <ul className="list-disc list-inside space-y-1.5 pl-1 text-sm sm:text-[15px] leading-7 text-muted-foreground">
+                            {sub.bulletList.map((item) => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {sub.note && (
+                          <p className="text-xs sm:text-sm italic leading-6 text-muted-foreground bg-stone-50 border border-border/60 rounded-lg px-4 py-2.5">
+                            {sub.note}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+
+                    {section.afterParagraphs?.map((para, i) => (
+                      <p
+                        key={i}
+                        className="text-sm sm:text-[15px] leading-7 text-muted-foreground"
+                      >
+                        {para}
+                      </p>
+                    ))}
+                  </section>
+                ))}
+
+                {/* About This Experience */}
+                <section className="space-y-3 pt-2">
+                  <h3 className="text-base sm:text-lg font-extrabold uppercase tracking-wide text-[#0B192C] border-b-2 border-[#10B981] pb-1.5">
+                    ABOUT THIS EXPERIENCE
+                  </h3>
+                  <div className="space-y-1 text-sm text-muted-foreground">
+                    {activeStory.article.about.items.map((item) => (
+                      <p key={item.label}>
+                        <span className="font-semibold text-foreground">{item.label}:</span>{" "}
+                        {item.value}
+                      </p>
+                    ))}
+                  </div>
+                  <p className="pt-1 text-xs sm:text-sm leading-6 text-muted-foreground">
+                    {activeStory.article.about.disclaimer}
+                  </p>
+                </section>
+
+                {/* Closing Brand Footer */}
+                <div className="rounded-xl bg-[#0B192C] text-white px-6 py-7 text-center space-y-2.5">
+                  <h4 className="text-lg font-extrabold tracking-wide">
+                    {activeStory.article.closing.title}
+                  </h4>
+                  <p className="text-sm font-bold text-[#10B981]">
+                    {activeStory.article.closing.subtitle}
+                  </p>
+                  <p className="max-w-xl mx-auto text-xs sm:text-sm leading-6 text-white/80">
+                    {activeStory.article.closing.body}
+                  </p>
+                  <p className="pt-2 text-xs font-bold uppercase tracking-widest text-[#10B981]">
+                    {activeStory.article.closing.tagline}
+                  </p>
+                  <p className="text-xs font-semibold text-white/90">
+                    {activeStory.article.closing.motto}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

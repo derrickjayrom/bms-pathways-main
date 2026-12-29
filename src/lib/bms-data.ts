@@ -348,6 +348,43 @@ export const pathwayCategories: PathwayCategoryItem[] = [
   },
 ];
 
+export interface MentorStorySubsection {
+  heading: string;
+  paragraphs?: string[] | undefined;
+  note?: string | undefined;
+  orderedList?: string[] | undefined;
+  bulletList?: string[] | undefined;
+}
+
+export interface MentorStorySection {
+  heading: string;
+  paragraphs?: string[] | undefined;
+  quote?: { text: string; attribution: string } | undefined;
+  subsections?: MentorStorySubsection[] | undefined;
+  afterParagraphs?: string[] | undefined;
+}
+
+export interface MentorStoryArticle {
+  eyebrow: string;
+  series: string;
+  title: string;
+  subtitle: string;
+  lead: string;
+  meta: { label: string; value: string }[];
+  sections: MentorStorySection[];
+  about: {
+    items: { label: string; value: string }[];
+    disclaimer: string;
+  };
+  closing: {
+    title: string;
+    subtitle: string;
+    body: string;
+    tagline: string;
+    motto: string;
+  };
+}
+
 export interface MentorStory {
   id: string;
   initials: string;
@@ -358,9 +395,148 @@ export interface MentorStory {
   description: string;
   badges: string[];
   href: string;
+  article?: MentorStoryArticle | undefined;
 }
 
 export const mentorStories: MentorStory[] = [
+  {
+    id: "zulfiya-gbedemah-oddoye",
+    initials: "ZO",
+    name: "Dr. Zulfiya Gbedemah Oddoye",
+    role: "First-Year Ophthalmology Resident · Korle Bu Teaching Hospital",
+    category: "RESIDENT EXPERIENCES",
+    title: "Beyond the White Coat: My Journey into Ophthalmology Residency in Ghana",
+    description:
+      "An honest look at choosing Ophthalmology, getting into residency and navigating the realities of specialist training.",
+    badges: ["Ophthalmology", "First Year", "Ghana"],
+    href: "/mentorship",
+    article: {
+      eyebrow: "BEYOND MEDICAL SCHOOL (BMS)",
+      series: "RESIDENT EXPERIENCES",
+      title: "BEYOND THE WHITE COAT:",
+      subtitle: "My Journey into Ophthalmology Residency in Ghana",
+      lead: "An honest look at choosing Ophthalmology, getting into residency and navigating the realities of specialist training.",
+      meta: [
+        { label: "Category", value: "Resident Experiences" },
+        { label: "Specialty", value: "Ophthalmology" },
+        { label: "Training Level", value: "First Year" },
+        { label: "Location", value: "Ghana" },
+        { label: "Resident", value: "Dr. Zulfiya Gbedemah Oddoye" },
+      ],
+      sections: [
+        {
+          heading: "MEET THE RESIDENT",
+          paragraphs: [
+            "Dr. Zulfiya Gbedemah Oddoye is a first-year Ophthalmology resident at the Department of Ophthalmology, Korle Bu Teaching Hospital. She graduated from the University of Ghana Medical School in 2022.",
+            "Every doctor's journey into a specialty is different. For some, it begins with a childhood dream; for others, it develops through clinical exposure, mentorship or an unexpected encounter. For Dr. Zulfiya, the journey into Ophthalmology began with an encounter that was quite unusual.",
+            "She describes her medical school experience as fun but demanding, requiring considerable hard work and dedication. Today, she is pursuing the specialty that had long been her goal.",
+          ],
+        },
+        {
+          heading: "AN UNEXPECTED INTRODUCTION TO OPHTHALMOLOGY",
+          paragraphs: [
+            "Interestingly, her interest in the specialty did not begin in a lecture hall or during a clinical rotation. It started in 2018, when she visited the Eye Centre for a rather unexpected reason.",
+          ],
+          quote: {
+            text: "“In 2018, I went to the Eye Centre to heat some food up in a microwave (it's a long story, don't ask lol), and I met an ophthalmologist there who told me a bit about Ophthalmology. The rest is history.”",
+            attribution: "— Dr. Zulfiya Gbedemah Oddoye",
+          },
+          afterParagraphs: [
+            "Sometimes, a simple conversation can influence the direction of an entire career. For Dr. Zulfiya, that unexpected interaction introduced her to a specialty that would eventually become her career goal.",
+          ],
+        },
+        {
+          heading: "WHY OPHTHALMOLOGY?",
+          paragraphs: [
+            "When asked why she chose Ophthalmology over other medical specialties, Dr. Zulfiya describes it as the perfect combination of medicine and surgery.",
+            "Beyond this combination, she is drawn to the continuous evolution of the specialty, particularly the introduction of new technologies and advances in treatment. Ophthalmology offers an opportunity to combine clinical medicine, surgical skills and technological innovation, making it an exciting field for doctors interested in these areas.",
+            "She also reveals that Ophthalmology was never a last-minute decision or an alternative specialty. It had always been the goal.",
+          ],
+        },
+        {
+          heading: "THE REALITY OF STARTING OPHTHALMOLOGY RESIDENCY",
+          paragraphs: [
+            "While she knew that Ophthalmology would involve a steep learning curve, Dr. Zulfiya admits that she did not fully appreciate the demands of the programme until she actually started training.",
+            "This highlights an important reality of specialist training: understanding a specialty from the outside can be quite different from experiencing it firsthand. The transition into residency brings new expectations, responsibilities and a level of learning that can only truly be appreciated through experience.",
+          ],
+        },
+        {
+          heading: "GETTING INTO OPHTHALMOLOGY RESIDENCY IN GHANA",
+          paragraphs: [
+            "For medical students and young doctors considering Ophthalmology, understanding the entry process is an important first step. Dr. Zulfiya shares insights into the requirements and selection process based on her experience.",
+          ],
+          subsections: [
+            {
+              heading: "Eligibility requirements",
+              paragraphs: [
+                "According to Dr. Zulfiya, the usual route involves completing an MBChB degree and two years of housemanship. She also explains that some graduates may be eligible to begin earlier under certain circumstances, such as being within the top 10% of their graduating class. Others may need to work as medical officers for a period before commencing residency.",
+              ],
+              note: "Note: These are the requirements as described by the resident from her experience. Applicants should confirm current eligibility criteria with the relevant Ghanaian postgraduate training authorities.",
+            },
+            {
+              heading: "The application process",
+              paragraphs: ["Dr. Zulfiya describes the process as relatively straightforward:"],
+              orderedList: [
+                "Pass the primary examinations.",
+                "Apply for the residency programme.",
+                "Attend the selection interview.",
+                "If selected, commence the training programme.",
+              ],
+            },
+            {
+              heading: "The primary examinations",
+              paragraphs: [
+                "The primary examinations cover anatomy, physiology and some aspects of pathology.",
+                "When preparing for the examinations, Dr. Zulfiya combined different learning approaches, including group discussions, reading Ophthalmology textbooks and watching educational videos on YouTube.",
+              ],
+            },
+            {
+              heading: "The selection interview",
+              paragraphs: [
+                "According to her experience, the interview is conducted online and involves questions covering:",
+              ],
+              bulletList: [
+                "Your motivation and interest in Ophthalmology.",
+                "General medical knowledge.",
+                "Public health.",
+                "Ophthalmology-specific knowledge.",
+              ],
+              note: "This gives applicants an idea of the areas they should be prepared to discuss during the selection process.",
+            },
+          ],
+        },
+        {
+          heading: "A WORD TO ASPIRING OPHTHALMOLOGISTS",
+          paragraphs: [
+            "When asked what advice she would give to someone preparing to apply for Ophthalmology residency, Dr. Zulfiya's response was simple and encouraging:",
+          ],
+          quote: {
+            text: "“Go for it. Put in your all and you'll go through. Consistency is key.”",
+            attribution: "— Dr. Zulfiya Gbedemah Oddoye",
+          },
+          afterParagraphs: [
+            "Her journey reminds us that career paths do not always begin in conventional ways. Sometimes, an unexpected conversation can introduce us to possibilities we never knew existed. For aspiring ophthalmologists, her experience highlights the importance of early exposure, preparation, determination and consistency.",
+          ],
+        },
+      ],
+      about: {
+        items: [
+          { label: "Interview", value: "Beyond Medical School (BMS)" },
+          { label: "Series", value: "Resident Experiences" },
+          { label: "Country", value: "Ghana" },
+        ],
+        disclaimer:
+          "This article is based on the resident's responses to the BMS interview guide. The eligibility and application details reflect her account and should be independently confirmed with the relevant training authorities.",
+      },
+      closing: {
+        title: "BEYOND MEDICAL SCHOOL",
+        subtitle: "Your Career Journey Starts with Exposure.",
+        body: "Every specialty has a story. Every doctor has a journey. At BMS, we bring these experiences closer to you to help you make informed decisions about your medical career.",
+        tagline: "MENTORSHIP. EXPOSURE. OPPORTUNITY.",
+        motto: "Your Future. Your Possibilities. Your Roadmap.",
+      },
+    },
+  },
   {
     id: "ama-mensah",
     initials: "AM",

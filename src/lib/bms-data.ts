@@ -119,8 +119,8 @@ export const team: TeamMember[] = [
   },
   {
     role: "Programs & Academic Lead",
-    name: "Dr. Erica Ntiamoah Mensah",
-    image: "",
+    name: "Open Position",
+    isOpen: true,
   },
   {
     role: "Operations / Events Lead",
@@ -129,8 +129,8 @@ export const team: TeamMember[] = [
   },
   {
     role: "Communications & Media Lead",
-    name: "Open Position",
-    isOpen: true,
+    name: "Ama Afriyie Asare-Bediako",
+    image: "",
   },
   {
     role: "Partnerships & Sponsorship Lead",
@@ -232,10 +232,6 @@ export const resources: MedicalResource[] = [
   },
   { title: "The Standout Medical CV", cat: "CV & Interview", type: "Toolkit" },
   { title: "Research Starter Pack", cat: "Research", type: "Workbook" },
-  { title: "Postgraduate Pathways Explained", cat: "Postgraduate", type: "Guide" },
-  { title: "Scholarship Search Checklist", cat: "Scholarships", type: "Checklist" },
-  { title: "Exam Preparation Framework", cat: "Exams", type: "Template" },
-  { title: "Interview Practice Questions", cat: "CV & Interview", type: "Worksheet" },
   { title: "Writing Your First Abstract", cat: "Research", type: "Guide" },
 ];
 
@@ -284,8 +280,8 @@ export const resourceCards: ResourceCardItem[] = [
     title: "Mentorship",
     icon: HeartHandshake,
     description:
-      "Learn from specialists, residents, researchers and professionals who have walked the path before you.",
-    buttonText: "Find Mentors",
+      "Share your knowledge, experience and insights to help guide the next generation of medical professionals. Inspire, support and empower aspiring doctors as they navigate their medical careers.",
+    buttonText: "Become a Mentor",
     href: "/mentorship",
   },
   {

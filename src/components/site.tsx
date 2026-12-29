@@ -134,16 +134,40 @@ export function Footer() {
             A community helping future and current medical professionals discover the possibilities
             beyond the degree.
           </p>
+          <div className="mt-4 space-y-2 text-sm text-primary-foreground/75">
+            <a
+              href="mailto:1beyondmedicalschool@gmail.com"
+              className="flex items-center gap-2 transition-colors hover:text-gold"
+            >
+              <Mail size={15} className="shrink-0 text-gold" />
+              <span>1beyondmedicalschool@gmail.com</span>
+            </a>
+            <a
+              href="https://www.instagram.com/beyondmedschool_/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 transition-colors hover:text-gold"
+            >
+              <Instagram size={15} className="shrink-0 text-gold" />
+              <span>@beyondmedschool_</span>
+            </a>
+          </div>
           <div className="mt-5 flex gap-2">
             <a aria-label="LinkedIn" href="#" className="footer-icon">
               <Linkedin size={18} />
             </a>
-            <a aria-label="Instagram" href="#" className="footer-icon">
+            <a
+              aria-label="Instagram (@beyondmedschool_)"
+              href="https://www.instagram.com/beyondmedschool_/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="footer-icon"
+            >
               <Instagram size={18} />
             </a>
             <a
-              aria-label="Email"
-              href="mailto:hello@beyondmedicalschool.org"
+              aria-label="Email 1beyondmedicalschool@gmail.com"
+              href="mailto:1beyondmedicalschool@gmail.com"
               className="footer-icon"
             >
               <Mail size={18} />

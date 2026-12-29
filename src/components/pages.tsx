@@ -16,6 +16,7 @@ import {
   Handshake,
   HeartHandshake,
   Info,
+  Instagram,
   Linkedin,
   Loader2,
   Lock,
@@ -963,22 +964,7 @@ export function MentorshipPage() {
         decisions that shape a medical career.
       </PageIntro>
       <section className="section-pad">
-        <div className="mx-auto grid max-w-7xl gap-6 px-5 md:grid-cols-2 lg:px-8">
-          <Pathway
-            title="For students"
-            points={[
-              "Clarify your goals and options",
-              "Learn from real career journeys",
-              "Build confidence through consistent support",
-              "Join a community of ambitious peers",
-            ]}
-          >
-            <Button asChild variant="accent">
-              <Link to="/join">
-                Find a Mentor <ArrowRight size={16} />
-              </Link>
-            </Button>
-          </Pathway>
+        <div className="mx-auto max-w-3xl px-5 lg:px-8">
           <Pathway
             title="For mentors"
             points={[
@@ -1885,10 +1871,27 @@ export function ContactPage() {
           <div>
             <h2 className="text-2xl font-bold">Reach BMS</h2>
             <div className="mt-6 space-y-5 text-sm">
-              <p className="flex gap-3">
-                <Mail className="shrink-0 text-gold" /> hello@beyondmedicalschool.org
+              <p className="flex items-center gap-3">
+                <Mail className="shrink-0 text-gold" />
+                <a
+                  href="mailto:1beyondmedicalschool@gmail.com"
+                  className="transition-colors hover:text-gold"
+                >
+                  1beyondmedicalschool@gmail.com
+                </a>
               </p>
-              <p className="flex gap-3">
+              <p className="flex items-center gap-3">
+                <Instagram className="shrink-0 text-gold" />
+                <a
+                  href="https://www.instagram.com/beyondmedschool_/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="transition-colors hover:text-gold"
+                >
+                  @beyondmedschool_
+                </a>
+              </p>
+              <p className="flex items-center gap-3">
                 <MapPin className="shrink-0 text-gold" /> Accra, Ghana · Serving a global community
               </p>
             </div>

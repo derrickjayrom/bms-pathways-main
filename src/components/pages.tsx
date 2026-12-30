@@ -432,8 +432,16 @@ export function HomePage() {
               >
                 <div>
                   <div className="flex items-center gap-3.5">
-                    <div className="size-12 rounded-full bg-[#10B981] text-white font-bold text-sm flex items-center justify-center shrink-0">
-                      {story.initials}
+                    <div className="size-12 rounded-full bg-[#10B981] text-white font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden">
+                      {story.image ? (
+                        <img
+                          src={story.image}
+                          alt={story.name}
+                          className="size-full object-cover object-top"
+                        />
+                      ) : (
+                        story.initials
+                      )}
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-base font-bold text-white truncate">{story.name}</h4>
@@ -568,12 +576,25 @@ export function HomePage() {
             <div>
               {/* Header Banner */}
               <div className="bg-[#0B192C] text-white px-6 py-8 sm:px-9 sm:py-10">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-[#10B981]">
-                  {activeStory.article.eyebrow}
-                </p>
-                <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-white/70">
-                  {activeStory.article.series}
-                </p>
+                <div className="flex items-center gap-4 pr-8">
+                  {activeStory.image && (
+                    <img
+                      src={activeStory.image}
+                      alt={activeStory.name}
+                      className="size-20 sm:size-24 shrink-0 rounded-full border-2 border-[#10B981] object-cover object-top"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-widest text-[#10B981]">
+                      {activeStory.article.eyebrow}
+                    </p>
+                    <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-white/70">
+                      {activeStory.article.series}
+                    </p>
+                    <p className="mt-2 text-sm font-bold text-white">{activeStory.name}</p>
+                    <p className="text-xs text-white/60">{activeStory.role}</p>
+                  </div>
+                </div>
                 <DialogHeader className="mt-4 text-left space-y-2">
                   <DialogTitle className="text-2xl sm:text-3xl font-extrabold leading-tight text-white">
                     {activeStory.article.title}
@@ -682,6 +703,24 @@ export function HomePage() {
                     ))}
                   </section>
                 ))}
+
+                {/* Instagram Follow Callout */}
+                {activeStory.article.instagram && (
+                  <div className="flex items-start gap-3.5 rounded-xl border border-[#10B981]/30 bg-[#ECFDF5] px-5 py-4">
+                    <Instagram className="mt-0.5 size-5 shrink-0 text-[#059669]" />
+                    <p className="text-sm leading-6 text-[#0B192C]">
+                      {activeStory.article.instagram.text}{" "}
+                      <a
+                        href={activeStory.article.instagram.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-[#059669] underline underline-offset-2 hover:text-[#047857]"
+                      >
+                        @{activeStory.article.instagram.handle}
+                      </a>
+                    </p>
+                  </div>
+                )}
 
                 {/* About This Experience */}
                 <section className="space-y-3 pt-2">

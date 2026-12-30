@@ -353,6 +353,7 @@ export interface MentorStorySection {
 }
 
 export interface MentorStoryArticle {
+  instagram?: { handle: string; url: string; text: string } | undefined;
   eyebrow: string;
   series: string;
   title: string;
@@ -383,6 +384,7 @@ export interface MentorStory {
   description: string;
   badges: string[];
   href: string;
+  image?: string | undefined;
   article?: MentorStoryArticle | undefined;
 }
 
@@ -398,7 +400,13 @@ export const mentorStories: MentorStory[] = [
       "An honest look at choosing Ophthalmology, getting into residency and navigating the realities of specialist training.",
     badges: ["Ophthalmology", "First Year", "Ghana"],
     href: "/mentorship",
+    image: "/images/dr-zulfiya-gbedemah-oddoye.jpg",
     article: {
+      instagram: {
+        handle: "zulfiiyaa",
+        url: "https://www.instagram.com/zulfiiyaa/",
+        text: "Follow her on Instagram for a glimpse into a day in the life of an ophthalmologist:",
+      },
       eyebrow: "BEYOND MEDICAL SCHOOL (BMS)",
       series: "RESIDENT EXPERIENCES",
       title: "BEYOND THE WHITE COAT:",
@@ -524,61 +532,6 @@ export const mentorStories: MentorStory[] = [
         motto: "Your Future. Your Possibilities. Your Roadmap.",
       },
     },
-  },
-  {
-    id: "ama-mensah",
-    initials: "AM",
-    name: "Dr. Ama Mensah",
-    role: "Consultant Cardiologist",
-    category: "SPECIALIST STORIES",
-    title: "How I Became a Cardiologist",
-    description: "The decisions, training and mentors that shaped a path into specialist practice.",
-    badges: ["Cardiology", "Ghana"],
-    href: "/mentorship",
-  },
-  {
-    id: "kojo-asare",
-    initials: "KA",
-    name: "Dr. Kojo Asare",
-    role: "Senior Resident",
-    category: "RESIDENT EXPERIENCES",
-    title: "What Residency Is Really Like",
-    description: "An honest look at residency, responsibility and learning on the job.",
-    badges: ["Internal Medicine", "Ghana"],
-    href: "/mentorship",
-  },
-  {
-    id: "naa-odoi",
-    initials: "NO",
-    name: "Dr. Naa Odoi",
-    role: "Family Medicine Resident",
-    category: "INTERNATIONAL JOURNEYS",
-    title: "My Journey From Ghana to Canada",
-    description: "Practical lessons from navigating exams, applications and a new health system.",
-    badges: ["Global mobility", "Canada"],
-    href: "/mentorship",
-  },
-  {
-    id: "selasi-amedome",
-    initials: "SA",
-    name: "Dr. Selasi Amedome",
-    role: "Clinical Research Fellow",
-    category: "RESEARCH EXPERIENCES",
-    title: "How I Got Started in Research",
-    description: "How curiosity, collaboration and a first project became a research career.",
-    badges: ["Public Health Research", "United Kingdom"],
-    href: "/mentorship",
-  },
-  {
-    id: "abena-owusu",
-    initials: "AO",
-    name: "Dr. Abena Owusu",
-    role: "MPH Candidate",
-    category: "POSTGRADUATE EXPERIENCES",
-    title: "Choosing a Master’s Degree After Medical School",
-    description: "A practical framework for deciding whether postgraduate study fits your goals.",
-    badges: ["Public Health", "Ghana"],
-    href: "/mentorship",
   },
 ];
 

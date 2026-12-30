@@ -235,7 +235,7 @@ export function HomePage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+          <div className="max-w-3xl">
             {/* Card 1: Map Your Pathway (International Pathways) */}
             <div className="rounded-2xl border-2 border-[#10B981]/50 bg-card p-7 sm:p-8 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-[#10B981] transition-all">
               <div>
@@ -281,55 +281,6 @@ export function HomePage() {
                 >
                   <Link to="/career-exploration">
                     Map Your Pathway <ArrowRight className="ml-2 size-4" />
-                  </Link>
-                </Button>
-              </div>
-            </div>
-
-            {/* Card 2: Clinical Specialization & Residency */}
-            <div className="rounded-2xl border border-border/80 bg-card p-7 sm:p-8 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-[#10B981]/60 transition-all">
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-3xl">🩺</span>
-                    <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                      Postgraduate & Clinical
-                    </span>
-                  </div>
-                  <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-stone-100 text-stone-700">
-                    Clinical Careers
-                  </span>
-                </div>
-                <h3 className="text-xl sm:text-2xl font-bold text-foreground">
-                  Specialization & Residency
-                </h3>
-                <p className="mt-2.5 text-sm sm:text-base text-muted-foreground leading-relaxed">
-                  Navigate clinical specialty choices, postgraduate colleges, portfolio development,
-                  fellowships, research, and healthcare leadership.
-                </p>
-                <div className="mt-5 flex flex-wrap gap-1.5">
-                  <span className="text-xs bg-stone-100 px-2.5 py-1 rounded-md font-medium text-stone-700">
-                    Residency
-                  </span>
-                  <span className="text-xs bg-stone-100 px-2.5 py-1 rounded-md font-medium text-stone-700">
-                    Fellowships
-                  </span>
-                  <span className="text-xs bg-stone-100 px-2.5 py-1 rounded-md font-medium text-stone-700">
-                    Postgraduate Colleges
-                  </span>
-                  <span className="text-xs bg-stone-100 px-2.5 py-1 rounded-md font-medium text-stone-700">
-                    Clinical Programs
-                  </span>
-                </div>
-              </div>
-              <div className="mt-8 pt-5 border-t border-border/70">
-                <Button
-                  asChild
-                  variant="outline"
-                  className="w-full font-bold h-11 rounded-xl border-stone-300 hover:border-[#10B981] hover:text-[#10B981]"
-                >
-                  <Link to="/programs">
-                    Explore Specializations <ArrowRight className="ml-2 size-4" />
                   </Link>
                 </Button>
               </div>

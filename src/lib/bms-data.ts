@@ -276,14 +276,6 @@ export const resourceCards: ResourceCardItem[] = [
     buttonText: "Browse Resources",
     href: "/resources",
   },
-  {
-    title: "Career Skills",
-    icon: BriefcaseBusiness,
-    description:
-      "Develop practical skills in CV building, interviews, research, networking and professional development.",
-    buttonText: "Build Your Skills",
-    href: "/programs",
-  },
 ];
 
 export interface PathwayCategoryItem {

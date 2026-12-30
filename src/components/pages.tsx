@@ -2140,20 +2140,25 @@ export function ContactPage() {
             <h3 className="mt-10 font-bold">Common questions</h3>
             <div className="mt-4 divide-y divide-border border-y border-border">
               {[
-                "Who can join BMS?",
-                "Are programs free?",
-                "Can my organization partner with BMS?",
-              ].map((q) => (
+                {
+                  q: "Who can join BMS?",
+                  a: "BMS welcomes medical students, early-career professionals, mentors, speakers, and aligned organizations. Program details and any costs will always be shared clearly before registration.",
+                },
+                {
+                  q: "Are programs free?",
+                  a: "BMS welcomes medical students, early-career professionals, mentors, speakers, and aligned organizations. Program details and any costs will always be shared clearly before registration.",
+                },
+                {
+                  q: "Can my organization partner with BMS?",
+                  a: "BMS is open to partnerships and collaborations with organizations that share our vision and values. We welcome opportunities to work together, provided the partnership aligns with our mission and contributes positively to the growth, development, and overall best interests of the BMS community.",
+                },
+              ].map(({ q, a }) => (
                 <details key={q} className="group py-4">
                   <summary className="flex cursor-pointer list-none items-center justify-between font-semibold">
                     {q}
                     <ChevronDown className="transition-transform group-open:rotate-180" size={18} />
                   </summary>
-                  <p className="pt-3 text-sm leading-6 text-muted-foreground">
-                    BMS welcomes medical students, early-career professionals, mentors, speakers,
-                    and aligned organizations. Program details and any costs will always be shared
-                    clearly before registration.
-                  </p>
+                  <p className="pt-3 text-sm leading-6 text-muted-foreground">{a}</p>
                 </details>
               ))}
             </div>

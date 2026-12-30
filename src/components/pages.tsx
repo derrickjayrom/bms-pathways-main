@@ -318,7 +318,16 @@ export function HomePage() {
                       <div className="size-12 rounded-lg bg-stone-100 flex items-center justify-center text-[#10B981]">
                         <Icon className="size-6" />
                       </div>
-                      <span className="text-xs font-bold text-[#10B981]">{pathway.number}</span>
+                      {pathway.comingSoon ? (
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-full border border-emerald-500/30 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                            Coming Soon
+                          </span>
+                          <span className="text-xs font-bold text-[#10B981]">{pathway.number}</span>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-[#10B981]">{pathway.number}</span>
+                      )}
                     </div>
                     <h3 className="text-xl font-bold text-foreground">{pathway.title}</h3>
                     <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
@@ -326,7 +335,11 @@ export function HomePage() {
                     </p>
                   </div>
                   <div className="mt-8">
-                    {pathway.search ? (
+                    {pathway.comingSoon ? (
+                      <span className="inline-flex items-center text-sm font-semibold text-muted-foreground">
+                        Coming Soon
+                      </span>
+                    ) : pathway.search ? (
                       <Link
                         to={pathway.href}
                         search={pathway.search}
@@ -590,10 +603,7 @@ export function HomePage() {
                     </h3>
 
                     {section.paragraphs?.map((para, i) => (
-                      <p
-                        key={i}
-                        className="text-sm sm:text-[15px] leading-7 text-muted-foreground"
-                      >
+                      <p key={i} className="text-sm sm:text-[15px] leading-7 text-muted-foreground">
                         {para}
                       </p>
                     ))}
@@ -645,10 +655,7 @@ export function HomePage() {
                     ))}
 
                     {section.afterParagraphs?.map((para, i) => (
-                      <p
-                        key={i}
-                        className="text-sm sm:text-[15px] leading-7 text-muted-foreground"
-                      >
+                      <p key={i} className="text-sm sm:text-[15px] leading-7 text-muted-foreground">
                         {para}
                       </p>
                     ))}
@@ -1382,6 +1389,33 @@ export function EventsPage() {
   );
 }
 
+function isInternationalResource(r: MedicalResource): boolean {
+  const cat = r.cat.toLowerCase().trim();
+  const title = r.title.toLowerCase();
+  if (cat === "ghana residency" || title.includes("ghana")) return false;
+  return (
+    cat === "international pathways" ||
+    cat === "postgraduate training" ||
+    cat === "uk postgraduate" ||
+    cat === "u.s. residency" ||
+    cat === "u.k. plab" ||
+    cat === "uk plab" ||
+    cat === "australia amc" ||
+    cat === "australian medical" ||
+    cat === "canada carms" ||
+    cat === "canadian medical" ||
+    Boolean(r.href?.startsWith("/career-exploration/")) ||
+    title.includes("usmle") ||
+    title.includes("u.s. residency") ||
+    title.includes("uk postgraduate") ||
+    title.includes("plab") ||
+    title.includes("canada") ||
+    title.includes("carms") ||
+    title.includes("australian") ||
+    title.includes("amc")
+  );
+}
+
 export function ResourcesPage() {
   const [uploaded, setUploaded] = useState<BmsResourceItem[]>([]);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -1487,25 +1521,27 @@ export function ResourcesPage() {
     return list;
   }, [uploaded]);
 
-  const cats = useMemo(
-    () => ["All", ...Array.from(new Set(mergedResources.map((r) => r.cat)))],
-    [mergedResources],
-  );
+  const cats = useMemo(() => {
+    const base = Array.from(new Set(mergedResources.map((r) => r.cat)));
+    if (mergedResources.some(isInternationalResource) && !base.includes("International Pathways")) {
+      base.unshift("International Pathways");
+    }
+    return ["All", ...base];
+  }, [mergedResources]);
   const search = useSearch({ strict: false }) as { category?: string | undefined };
   const [active, setActive] = useState(() => search?.category || "All");
   useEffect(() => {
-    if (search?.category) {
-      setActive(search.category);
-    }
+    setActive(search?.category || "All");
   }, [search?.category]);
   const [query, setQuery] = useState("");
   const shown = useMemo(
     () =>
-      mergedResources.filter(
-        (r) =>
-          (active === "All" || r.cat === active) &&
-          r.title.toLowerCase().includes(query.toLowerCase()),
-      ),
+      mergedResources.filter((r) => {
+        const matchesCat =
+          active === "All" ||
+          (active === "International Pathways" ? isInternationalResource(r) : r.cat === active);
+        return matchesCat && r.title.toLowerCase().includes(query.toLowerCase());
+      }),
     [active, query, mergedResources],
   );
 

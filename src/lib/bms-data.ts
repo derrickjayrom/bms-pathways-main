@@ -184,7 +184,7 @@ export const resources: MedicalResource[] = [
     title: "Complete UK Postgraduate Studies Pathway Guide",
     cat: "Postgraduate Training",
     type: "Interactive Guide",
-    href: "/career-exploration/uk-residency",
+    href: "/career-exploration/postgraduate",
     badge: "Interactive Roadmap",
     description:
       "Official step-by-step roadmap from preparing your documents to university admission in the UK: programme selection, academic CV, personal statement, scholarships, and student visa.",
@@ -285,6 +285,7 @@ export interface PathwayCategoryItem {
   description: string;
   href: string;
   search?: Record<string, string> | undefined;
+  comingSoon?: boolean | undefined;
 }
 
 export const pathwayCategories: PathwayCategoryItem[] = [
@@ -302,7 +303,8 @@ export const pathwayCategories: PathwayCategoryItem[] = [
     title: "Further Education",
     icon: GraduationCap,
     description: "Explore postgraduate education beyond clinical residency.",
-    href: "/programs",
+    href: "/resources",
+    search: { category: "Postgraduate Training" },
   },
   {
     number: "03",
@@ -311,13 +313,15 @@ export const pathwayCategories: PathwayCategoryItem[] = [
     description:
       "Discover opportunities to develop a career in research, teaching and academic medicine.",
     href: "/programs",
+    comingSoon: true,
   },
   {
     number: "04",
     title: "International Pathway",
     icon: Compass,
     description: "Explore pathways for studying, training and working in different countries.",
-    href: "/career-exploration",
+    href: "/resources",
+    search: { category: "International Pathways" },
   },
   {
     number: "05",
@@ -325,6 +329,7 @@ export const pathwayCategories: PathwayCategoryItem[] = [
     icon: BriefcaseBusiness,
     description: "Discover career possibilities beyond traditional clinical practice.",
     href: "/programs",
+    comingSoon: true,
   },
 ];
 

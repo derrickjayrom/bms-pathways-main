@@ -167,6 +167,8 @@ end;
 $$;
 
 revoke all on function private.normalize_phone_digits(text) from public, anon, authenticated;
+grant usage on schema private to service_role;
+grant execute on function private.normalize_phone_digits(text) to service_role;
 
 create index if not exists idx_pathway_subs_phone_norm
   on public.pathway_subscriptions (private.normalize_phone_digits(phone_whatsapp))

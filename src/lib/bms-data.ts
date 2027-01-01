@@ -168,6 +168,7 @@ export interface MedicalResource {
   directUrl?: string | undefined;
   fileSize?: string | undefined;
   isGated?: boolean | undefined;
+  pathwayId?: string | undefined;
 }
 
 export const resources: MedicalResource[] = [
@@ -216,9 +217,8 @@ export const resources: MedicalResource[] = [
     directUrl: "/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf",
     fileSize: "361 KB",
     isGated: true,
+    pathwayId: "all-pathways",
   },
-  { title: "Research Starter Pack", cat: "Research", type: "Workbook" },
-  { title: "Writing Your First Abstract", cat: "Research", type: "Guide" },
 ];
 
 export const testimonials = [

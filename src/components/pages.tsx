@@ -59,7 +59,9 @@ import { toast } from "sonner";
 import {
   getAllUploadedResources,
   validateActiveSubscription,
+  hasPathwayAccess,
   SUBSCRIPTION_UPDATED_EVENT,
+  RESOURCES_UPDATED_EVENT,
   saveSubscribedSession,
   getSiteSettings,
   DEFAULT_SETTINGS,
@@ -1417,14 +1419,39 @@ function isInternationalResource(r: MedicalResource): boolean {
   );
 }
 
+function getPathwayDisplayName(pathwayId?: string): string {
+  switch ((pathwayId || "").toLowerCase().trim()) {
+    case "us-residency":
+    case "usmle":
+      return "U.S. Residency Pathway";
+    case "uk-residency":
+    case "uk-plab":
+      return "U.K. PLAB Pathway";
+    case "uk-postgraduate":
+    case "postgraduate":
+      return "UK Postgraduate Studies Pathway";
+    case "australia-residency":
+    case "amc":
+    case "australia":
+      return "Australian Medical Pathway";
+    case "canada-residency":
+    case "carms":
+    case "canada":
+      return "Canadian Medical Pathway (CaRMS)";
+    default:
+      return "All-Access Pass";
+  }
+}
+
 export function ResourcesPage() {
   const [uploaded, setUploaded] = useState<BmsResourceItem[]>([]);
+  const [loadingResources, setLoadingResources] = useState(true);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerData, setViewerData] = useState<{
     url: string;
     filename: string;
     title: string;
-    pathwayId?: string;
+    pathwayId?: string | undefined;
   }>({
     url: "",
     filename: "",
@@ -1434,31 +1461,35 @@ export function ResourcesPage() {
   const [activeSession, setActiveSession] = useState<SavedSubscriptionSession | null>(null);
   const [subscriptionOpen, setSubscriptionOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"subscribe" | "verify">("subscribe");
+  const [selectedResourceMeta, setSelectedResourceMeta] = useState<{
+    pathwayId: string;
+    pathwayName: string;
+  }>({
+    pathwayId: "all-pathways",
+    pathwayName: "All-Access Pass",
+  });
   const [siteSettings, setSiteSettings] = useState<BmsSiteSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
-    getAllUploadedResources().then((list) => setUploaded(list));
-    getSiteSettings().then((s) => setSiteSettings(s));
-
-    // Live pre-flight subscription check on mount
-    validateActiveSubscription().then((result) => {
-      setIsSubscribed(result.isValid);
-      if (result.subscription) {
-        setActiveSession({
-          id: result.subscription.id,
-          email: result.subscription.email,
-          reference_code: result.subscription.reference_code,
-          full_name: result.subscription.full_name,
-          status: result.subscription.status,
-          verified_at: new Date().toISOString(),
-          bound_device_id: result.subscription.bound_device_id,
-          pathway_id: result.subscription.pathway_id,
+    let mounted = true;
+    const loadResources = () => {
+      getAllUploadedResources()
+        .then((list) => {
+          if (mounted) setUploaded(list);
+        })
+        .finally(() => {
+          if (mounted) setLoadingResources(false);
         });
-      }
+    };
+
+    loadResources();
+    getSiteSettings().then((s) => {
+      if (mounted) setSiteSettings(s);
     });
 
-    const handleStorageChange = () => {
+    const syncSub = () => {
       validateActiveSubscription().then((result) => {
+        if (!mounted) return;
         setIsSubscribed(result.isValid);
         if (result.subscription) {
           setActiveSession({
@@ -1471,60 +1502,58 @@ export function ResourcesPage() {
             bound_device_id: result.subscription.bound_device_id,
             pathway_id: result.subscription.pathway_id,
           });
+        } else {
+          setActiveSession(null);
         }
       });
     };
 
-    window.addEventListener("storage", handleStorageChange);
-    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleStorageChange);
+    syncSub();
+
+    window.addEventListener("storage", syncSub);
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSub);
+    window.addEventListener(RESOURCES_UPDATED_EVENT, loadResources);
     return () => {
-      window.removeEventListener("storage", handleStorageChange);
-      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleStorageChange);
+      mounted = false;
+      window.removeEventListener("storage", syncSub);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSub);
+      window.removeEventListener(RESOURCES_UPDATED_EVENT, loadResources);
     };
   }, []);
 
-  const mergedResources = useMemo(() => {
-    const list: MedicalResource[] = [...resources];
-    uploaded.forEach((u) => {
-      const existingIdx = list.findIndex(
-        (x) => x.title.toLowerCase().trim() === u.title.toLowerCase().trim(),
-      );
-      const converted: MedicalResource = {
-        title: u.title,
-        cat: u.category,
-        type: u.resource_type,
-        href:
-          u.pathway_id === "us-residency"
-            ? "/career-exploration/us-residency"
-            : u.pathway_id === "uk-residency"
-              ? "/career-exploration/uk-residency"
-              : u.pathway_id === "uk-postgraduate"
-                ? "/career-exploration/postgraduate"
-                : u.pathway_id === "australia-residency"
-                  ? "/career-exploration/australia-residency"
-                  : u.pathway_id === "canada-residency"
-                    ? "/career-exploration/canada-residency"
-                    : undefined,
-        description:
-          u.description || `${u.category} · ${u.resource_type} (${u.file_size || "PDF"})`,
-        badge: u.is_primary_guide
-          ? "★ Primary Guide"
-          : u.is_gated
-            ? "Members Only"
-            : "Free Download",
-        directUrl: u.file_url,
-        fileSize: u.file_size,
-        isGated: u.is_gated,
-      };
-
-      if (existingIdx >= 0) {
-        list[existingIdx] = { ...list[existingIdx], ...converted };
-      } else {
-        list.unshift(converted);
-      }
-    });
-    return list;
-  }, [uploaded]);
+  const mergedResources = useMemo<MedicalResource[]>(() => {
+    if (uploaded.length === 0) {
+      return loadingResources ? [] : [...resources];
+    }
+    return uploaded.map((u) => ({
+      title: u.title,
+      cat: u.category,
+      type: u.resource_type,
+      href:
+        u.pathway_id === "us-residency"
+          ? "/career-exploration/us-residency"
+          : u.pathway_id === "uk-residency"
+            ? "/career-exploration/uk-residency"
+            : u.pathway_id === "uk-postgraduate"
+              ? "/career-exploration/postgraduate"
+              : u.pathway_id === "australia-residency"
+                ? "/career-exploration/australia-residency"
+                : u.pathway_id === "canada-residency"
+                  ? "/career-exploration/canada-residency"
+                  : undefined,
+      description:
+        u.description || `${u.category} · ${u.resource_type} (${u.file_size || "PDF"})`,
+      badge: u.is_primary_guide
+        ? "Primary Guide"
+        : u.is_gated
+          ? "Members Only"
+          : "Free Download",
+      directUrl: u.file_url,
+      fileSize: u.file_size,
+      isGated: u.is_gated,
+      pathwayId: u.pathway_id || "all-pathways",
+    }));
+  }, [uploaded, loadingResources]);
 
   const cats = useMemo(() => {
     const base = Array.from(new Set(mergedResources.map((r) => r.cat)));
@@ -1550,22 +1579,35 @@ export function ResourcesPage() {
     [active, query, mergedResources],
   );
 
+  const hasAccessToResource = (r: MedicalResource): boolean => {
+    if (!r.isGated) return true;
+    if (!isSubscribed) return false;
+    return hasPathwayAccess(activeSession?.pathway_id, r.pathwayId);
+  };
+
   const handleDownloadResource = async (r: MedicalResource) => {
+    const targetPathway = r.pathwayId || "all-pathways";
     if (r.isGated) {
-      if (!isSubscribed) {
+      if (!hasAccessToResource(r)) {
         toast.info("Subscription required", {
           description:
-            "This premium resource is reserved for verified members. Please subscribe or verify your access.",
+            "This resource is reserved for verified subscribers. Unlock access to read online.",
+        });
+        setSelectedResourceMeta({
+          pathwayId: targetPathway,
+          pathwayName: getPathwayDisplayName(targetPathway),
         });
         setModalMode("subscribe");
         setSubscriptionOpen(true);
         return;
       }
 
-      // Pre-flight live verification before initiating download
-      const check = await validateActiveSubscription();
+      // Pre-flight live verification before opening viewer
+      const check = await validateActiveSubscription(targetPathway);
       if (!check.isValid) {
-        setIsSubscribed(false);
+        if (check.status !== "pathway_mismatch") {
+          setIsSubscribed(false);
+        }
         if (check.status === "device_mismatch") {
           toast.error("Access Blocked: Device Mismatch", {
             description:
@@ -1573,12 +1615,22 @@ export function ResourcesPage() {
               "This subscription belongs to another device. Sharing accounts across multiple users is strictly prohibited.",
             duration: 9000,
           });
+        } else if (check.status === "pathway_mismatch") {
+          toast.info("Upgrade Required", {
+            description:
+              check.reason ||
+              "Your current pass covers another pathway. Unlock this pathway or upgrade to All-Access.",
+          });
         } else {
           toast.error("Subscription Expired or Revoked", {
             description:
               "Your access has expired or was revoked. Please verify or renew your subscription.",
           });
         }
+        setSelectedResourceMeta({
+          pathwayId: targetPathway,
+          pathwayName: getPathwayDisplayName(targetPathway),
+        });
         setModalMode("subscribe");
         setSubscriptionOpen(true);
         return;
@@ -1594,6 +1646,7 @@ export function ResourcesPage() {
       url: r.directUrl,
       filename: `${r.title.replace(/\s+/g, "_")}.pdf`,
       title: r.title,
+      pathwayId: r.isGated ? targetPathway : undefined,
     });
     setViewerOpen(true);
   };
@@ -1633,112 +1686,123 @@ export function ResourcesPage() {
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/60">
-            <p className="text-sm text-muted-foreground">{shown.length} resources</p>
-            {isSubscribed ? (
+            <p className="text-sm text-muted-foreground">
+              {loadingResources ? "Loading resources..." : `${shown.length} resources`}
+            </p>
+            {isSubscribed && (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 <Check size={12} className="text-emerald-600" /> Member Access Active
               </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setModalMode("verify");
-                  setSubscriptionOpen(true);
-                }}
-                className="text-xs text-muted-foreground hover:text-foreground font-semibold underline underline-offset-4 cursor-pointer"
-              >
-                Already subscribed or paid? Enter email to verify access
-              </button>
             )}
           </div>
 
           <div className="mt-4 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {shown.map((r) => {
-              const isLocked = r.isGated && !isSubscribed;
-              return (
-                <article
-                  key={r.title}
-                  className={`rounded-lg border p-6 flex flex-col justify-between transition-all ${
-                    isLocked
-                      ? "border-border bg-card/70 hover:border-amber-500/40"
-                      : "border-border bg-card hover:border-[#10B981]/50 hover:shadow-xs"
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase text-gold">{r.cat}</span>
-                      {r.isGated ? (
-                        isSubscribed ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                            <Check size={10} /> Unlocked
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-1">
-                            <Lock size={10} /> Members Only
-                          </span>
-                        )
-                      ) : r.badge ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                          {r.badge}
-                        </span>
-                      ) : null}
+            {loadingResources
+              ? Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-56 rounded-lg border border-border bg-card p-6 animate-pulse flex flex-col justify-between"
+                  >
+                    <div className="space-y-3">
+                      <div className="h-3 w-24 rounded bg-muted" />
+                      <div className="h-5 w-3/4 rounded bg-muted" />
+                      <div className="h-3 w-1/2 rounded bg-muted" />
                     </div>
-                    <h2 className="mt-3 text-xl font-bold leading-snug">{r.title}</h2>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      {r.type} {r.fileSize ? `· ${r.fileSize}` : "· Complete Guide"}
-                    </p>
-                    {r.description && (
-                      <p className="mt-2.5 text-xs text-stone-600 leading-relaxed font-normal">
-                        {r.description}
-                      </p>
-                    )}
+                    <div className="h-9 w-full rounded bg-muted" />
                   </div>
-                  {r.directUrl ? (
-                    isLocked ? (
-                      <Button
-                        className="mt-7 w-full bg-stone-900 hover:bg-stone-800 text-stone-200 font-bold"
-                        size="sm"
-                        onClick={() => {
-                          setModalMode("subscribe");
-                          setSubscriptionOpen(true);
-                        }}
-                      >
-                        <Lock size={14} className="mr-1.5 text-amber-400" /> Subscribe to View
-                      </Button>
-                    ) : (
-                      <Button
-                        className="mt-7 w-full bg-[#10B981] hover:bg-[#059669] text-white font-bold cursor-pointer"
-                        size="sm"
-                        onClick={() => handleDownloadResource(r)}
-                      >
-                        <Eye size={14} className="mr-1.5" /> Read Online
-                      </Button>
-                    )
-                  ) : r.href ? (
-                    <Button
-                      asChild
-                      className="mt-7 w-full bg-[#10B981] hover:bg-[#059669] text-white font-bold"
-                      size="sm"
+                ))
+              : shown.map((r) => {
+                  const isUnlocked = hasAccessToResource(r);
+                  const isLocked = Boolean(r.isGated && !isUnlocked);
+                  return (
+                    <article
+                      key={r.title}
+                      className={`rounded-lg border p-6 flex flex-col justify-between transition-all ${
+                        isLocked
+                          ? "border-border bg-card/70 hover:border-amber-500/40"
+                          : "border-border bg-card hover:border-[#10B981]/50 hover:shadow-xs"
+                      }`}
                     >
-                      <Link to={r.href}>
-                        Open Guide <ArrowRight size={15} className="ml-1.5" />
-                      </Link>
-                    </Button>
-                  ) : (
-                    <Button
-                      className="mt-7 w-full"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => alert("This resource will be available soon.")}
-                    >
-                      Preview <ExternalLink size={15} />
-                    </Button>
-                  )}
-                </article>
-              );
-            })}
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold uppercase text-gold">{r.cat}</span>
+                          {r.isGated ? (
+                            isUnlocked ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                                <Check size={10} /> Unlocked
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-1">
+                                <Lock size={10} /> Members Only
+                              </span>
+                            )
+                          ) : r.badge ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                              {r.badge}
+                            </span>
+                          ) : null}
+                        </div>
+                        <h2 className="mt-3 text-xl font-bold leading-snug">{r.title}</h2>
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          {r.type} {r.fileSize ? `· ${r.fileSize}` : "· Complete Guide"}
+                        </p>
+                        {r.description && (
+                          <p className="mt-2.5 text-xs text-stone-600 leading-relaxed font-normal">
+                            {r.description}
+                          </p>
+                        )}
+                      </div>
+                      {r.directUrl ? (
+                        isLocked ? (
+                          <Button
+                            className="mt-7 w-full bg-stone-900 hover:bg-stone-800 text-stone-200 font-bold"
+                            size="sm"
+                            onClick={() => {
+                              const targetPathway = r.pathwayId || "all-pathways";
+                              setSelectedResourceMeta({
+                                pathwayId: targetPathway,
+                                pathwayName: getPathwayDisplayName(targetPathway),
+                              });
+                              setModalMode("subscribe");
+                              setSubscriptionOpen(true);
+                            }}
+                          >
+                            <Lock size={14} className="mr-1.5 text-amber-400" /> Subscribe to View
+                          </Button>
+                        ) : (
+                          <Button
+                            className="mt-7 w-full bg-[#10B981] hover:bg-[#059669] text-white font-bold cursor-pointer"
+                            size="sm"
+                            onClick={() => handleDownloadResource(r)}
+                          >
+                            <Eye size={14} className="mr-1.5" /> Read Online
+                          </Button>
+                        )
+                      ) : r.href ? (
+                        <Button
+                          asChild
+                          className="mt-7 w-full bg-[#10B981] hover:bg-[#059669] text-white font-bold"
+                          size="sm"
+                        >
+                          <Link to={r.href}>
+                            Open Guide <ArrowRight size={15} className="ml-1.5" />
+                          </Link>
+                        </Button>
+                      ) : (
+                        <Button
+                          className="mt-7 w-full"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => alert("This resource will be available soon.")}
+                        >
+                          Preview <ExternalLink size={15} />
+                        </Button>
+                      )}
+                    </article>
+                  );
+                })}
           </div>
-          {shown.length === 0 && (
+          {!loadingResources && shown.length === 0 && (
             <div className="py-20 text-center">
               <Search className="mx-auto text-muted-foreground" />
               <h2 className="mt-4 text-xl font-bold">No resources found</h2>
@@ -1778,6 +1842,8 @@ export function ResourcesPage() {
         }}
         siteSettings={siteSettings}
         initialMode={modalMode}
+        pathwayId={selectedResourceMeta.pathwayId}
+        pathwayName={selectedResourceMeta.pathwayName}
       />
 
       {/* SECURE PROTECTED VIEW-ONLY PDF VIEWER */}

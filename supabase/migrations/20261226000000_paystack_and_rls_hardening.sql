@@ -812,3 +812,216 @@ $$;
 
 revoke execute on function public.bms_admin_grant_subscription(text, text, text, text, text, text, text) from public;
 grant execute on function public.bms_admin_grant_subscription(text, text, text, text, text, text, text) to anon, authenticated, service_role;
+
+-- ------------------------------------------------------------------------------
+-- 6. Unified resources table (single source of truth)
+-- ------------------------------------------------------------------------------
+create table if not exists public.bms_resources (
+  id text primary key,
+  title text not null,
+  category text not null,
+  resource_type text not null default 'Complete Guide',
+  description text not null default '',
+  file_url text not null default '',
+  filename text not null default '',
+  file_size text not null default '',
+  is_gated boolean not null default true,
+  is_primary_guide boolean not null default false,
+  pathway_id text not null default 'all-pathways',
+  created_at timestamptz not null default timezone('utc'::text, now())
+);
+
+create index if not exists idx_bms_resources_category on public.bms_resources (category);
+create index if not exists idx_bms_resources_pathway on public.bms_resources (pathway_id);
+create index if not exists idx_bms_resources_created_at on public.bms_resources (created_at desc);
+
+alter table public.bms_resources enable row level security;
+drop policy if exists "Allow public read on bms_resources" on public.bms_resources;
+drop policy if exists "Allow public insert on bms_resources" on public.bms_resources;
+drop policy if exists "Allow public update on bms_resources" on public.bms_resources;
+drop policy if exists "Allow public delete on bms_resources" on public.bms_resources;
+revoke insert, update, delete on table public.bms_resources from anon, authenticated;
+grant select on table public.bms_resources to anon, authenticated;
+create policy "Allow public read on bms_resources"
+  on public.bms_resources for select
+  to anon, authenticated
+  using (true);
+
+create or replace function public.bms_admin_set_primary_resource(
+  p_admin_passcode text,
+  p_resource_id text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_target public.bms_resources%rowtype;
+  v_url_key text;
+  v_name_key text;
+begin
+  if not private.is_valid_admin_passcode(p_admin_passcode) then
+    return jsonb_build_object('success', false, 'error', 'Invalid admin passcode');
+  end if;
+
+  if p_resource_id is null or btrim(p_resource_id) = '' then
+    return jsonb_build_object('success', false, 'error', 'Resource id is required');
+  end if;
+
+  select * into v_target
+  from public.bms_resources
+  where id = btrim(p_resource_id);
+
+  if not found then
+    return jsonb_build_object('success', false, 'error', 'Resource not found');
+  end if;
+
+  if v_target.pathway_id in ('uk-residency', 'uk-plab', 'uk-postgraduate') then
+    update public.bms_resources
+    set is_primary_guide = false
+    where pathway_id in ('uk-residency', 'uk-plab', 'uk-postgraduate') and id <> v_target.id;
+    v_url_key := 'uk_guide_pdf_url';
+    v_name_key := 'uk_guide_pdf_filename';
+  elsif v_target.pathway_id in ('australia-residency', 'amc', 'australia') then
+    update public.bms_resources
+    set is_primary_guide = false
+    where pathway_id in ('australia-residency', 'amc', 'australia') and id <> v_target.id;
+    v_url_key := 'australia_guide_pdf_url';
+    v_name_key := 'australia_guide_pdf_filename';
+  elsif v_target.pathway_id in ('canada-residency', 'carms', 'canada') then
+    update public.bms_resources
+    set is_primary_guide = false
+    where pathway_id in ('canada-residency', 'carms', 'canada') and id <> v_target.id;
+    v_url_key := 'canada_guide_pdf_url';
+    v_name_key := 'canada_guide_pdf_filename';
+  else
+    update public.bms_resources
+    set is_primary_guide = false
+    where pathway_id in ('us-residency', 'usmle') and id <> v_target.id;
+    v_url_key := 'guide_pdf_url';
+    v_name_key := 'guide_pdf_filename';
+  end if;
+
+  update public.bms_resources
+  set is_primary_guide = true
+  where id = v_target.id;
+
+  insert into public.bms_settings (key, value, updated_at)
+  values (v_url_key, v_target.file_url, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+
+  insert into public.bms_settings (key, value, updated_at)
+  values (v_name_key, v_target.filename, now())
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+
+  return jsonb_build_object('success', true);
+end;
+$$;
+
+revoke execute on function public.bms_admin_set_primary_resource(text, text) from public;
+grant execute on function public.bms_admin_set_primary_resource(text, text) to anon, authenticated, service_role;
+
+insert into public.bms_resources (
+  id, title, category, resource_type, description, file_url, filename, file_size, is_gated, is_primary_guide, pathway_id, created_at
+)
+values
+  (
+    'primary-residency-guide',
+    'Complete U.S. Residency Pathway Guide',
+    'U.S. Residency',
+    'Complete Guide',
+    'Comprehensive 14-stage roadmap for IMGs: USMLE Step 1 & 2 CK, ECFMG Certification, Intealth, ERAS, and NRMP Match.',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf',
+    'BMS_USMLE_Residency_Pathway_PRESENTABLE (1).pdf',
+    '109 KB',
+    true,
+    true,
+    'us-residency',
+    '2026-09-25T16:45:34.409Z'
+  ),
+  (
+    'primary-uk-guide',
+    'Complete UK Postgraduate Studies Pathway Guide',
+    'Postgraduate Training',
+    'Complete Guide',
+    'A practical step-by-step guide from preparing your documents to university admission in the UK.',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-UK-Postgraduate-Pathway-Guide.pdf',
+    'BMS-UK-Postgraduate-Pathway-Guide.pdf',
+    '1.4 MB',
+    true,
+    true,
+    'uk-postgraduate',
+    '2026-09-29T15:20:29.644Z'
+  ),
+  (
+    'primary-australia-amc-guide',
+    'Complete Australian Medical Pathway Guide',
+    'Australia AMC',
+    'Complete Guide',
+    'Official step-by-step roadmap for IMGs: AMC CAT MCQ, AMC Clinical / WBA, Primary Source Verification, AHPRA Registration, Supervised Practice, and Specialist Training.',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Australia-AMC-Pathway-Guide.pdf',
+    'BMS-Australia-AMC-Pathway-Guide.pdf',
+    '426 KB',
+    true,
+    true,
+    'australia-residency',
+    '2026-10-09T08:47:07.297Z'
+  ),
+  (
+    'primary-canada-carms-guide',
+    'Complete Canada Residency Pathway Guide (CaRMS)',
+    'Canada CaRMS',
+    'Complete Guide',
+    'Official step-by-step roadmap for IMGs: PMQ check, physiciansapply.ca, credential verification, MCCQE Part I, NAC OSCE, provincial eligibility, and CaRMS match.',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Canada-Residency-Pathway-Guide.pdf',
+    'BMS-Canada-Residency-Pathway-Guide.pdf',
+    '1.8 MB',
+    true,
+    true,
+    'canada-residency',
+    '2026-10-13T21:52:05.193Z'
+  ),
+  (
+    'res_1794955461958_e0fd0',
+    'BMS Ophthalmology Residency Guide Ghana',
+    'Ghana Residency',
+    'Complete Guide',
+    'Comprehensive guide to Postgraduate medical training in Ophthalmology in Ghana',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/resources/1794955460089_BMS_Ophthalmology_Residency_Guide_Ghana.pdf',
+    'BMS_Ophthalmology_Residency_Guide_Ghana.pdf',
+    '629 KB',
+    true,
+    false,
+    'all-pathways',
+    '2026-11-17T22:44:21.958Z'
+  ),
+  (
+    'ghana-obgyn-residency-guide',
+    'Obstetrics & Gynaecology Residency in Ghana',
+    'Ghana Residency',
+    'Complete Guide',
+    'A step-by-step guide for medical students and early-career doctors covering GCPS & WACS eligibility, Primary Examination, RIS & WACS registration, GCPS interview, accredited training centres, Membership (3 yrs), and Fellowship (2 yrs).',
+    '/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf',
+    'BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf',
+    '361 KB',
+    true,
+    false,
+    'all-pathways',
+    '2026-12-29T08:40:00.000Z'
+  ),
+  (
+    'res_1794954051470_wi9o0',
+    'BMS Medical CV Guide',
+    'CV & Interview',
+    'Complete Guide',
+    '',
+    'https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/resources/1794954050104_BMS_Medical_CV_Guide.pdf',
+    'BMS_Medical_CV_Guide.pdf',
+    '116 KB',
+    true,
+    false,
+    'all-pathways',
+    '2026-11-17T22:20:51.471Z'
+  )
+on conflict (id) do nothing;

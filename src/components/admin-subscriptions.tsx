@@ -1943,7 +1943,9 @@ export function AdminSubscriptionsDashboard() {
                 <option value="all">All files</option>
                 <option value="uk-residency">U.K. PLAB</option>
                 <option value="U.S. Residency">U.S. Residency</option>
-                <option value="australia-residency">Australia AMC</option>
+                <option value="Australia AMC">Australia AMC</option>
+                <option value="Canada CaRMS">Canada CaRMS</option>
+                <option value="Postgraduate Training">Postgraduate Training</option>
                 <option value="Ghana Residency">Ghana Residency</option>
                 <option value="Exam">Exam Prep</option>
                 <option value="CV">CV &amp; Interview</option>

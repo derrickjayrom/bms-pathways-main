@@ -86,6 +86,12 @@ export const DEFAULT_SETTINGS: BmsSiteSettings = {
 export const ADMIN_SESSION_KEY = "bms_admin_session_auth";
 export const ADMIN_PASSCODE_SESSION_KEY = "bms_admin_session_passcode";
 export const SUBSCRIPTION_UPDATED_EVENT = "bms:subscription-updated";
+export const RESOURCES_UPDATED_EVENT = "bms:resources-updated";
+
+export function notifyResourcesUpdated(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(RESOURCES_UPDATED_EVENT));
+}
 
 export function getStoredAdminPasscode(): string {
   if (typeof sessionStorage === "undefined") return "";
@@ -840,21 +846,52 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
   try {
     if (!supabase) return [];
 
-    // 1. Try reading from bms_resources table if available
-    try {
-      const { data: tableData, error: tableErr } = await supabase
-        .from("bms_resources")
-        .select("*")
-        .order("created_at", { ascending: false });
+    // 1. Primary authoritative source: public.bms_resources (single query)
+    const { data: tableData, error: tableErr } = await supabase
+      .from("bms_resources")
+      .select("*")
+      .order("is_primary_guide", { ascending: false })
+      .order("created_at", { ascending: false });
 
-      if (!tableErr && Array.isArray(tableData) && tableData.length > 0) {
-        return (tableData as BmsResourceItem[]).map(normalizeResourceCategory);
-      }
-    } catch {
-      // Table may not exist yet, continue to settings fallback
+    if (!tableErr && Array.isArray(tableData)) {
+      const sanitizedTable = (tableData as BmsResourceItem[]).map((item) => {
+        let safeUrl = item.file_url;
+        if (!safeUrl || safeUrl.includes("supabase.com/dashboard")) {
+          if (item.pathway_id === "uk-residency" || item.pathway_id === "uk-postgraduate") {
+            safeUrl =
+              "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
+          } else if (
+            item.pathway_id === "australia-residency" ||
+            item.category === "Australia AMC" ||
+            item.category === "Australian Medical"
+          ) {
+            safeUrl =
+              "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Australia-AMC-Pathway-Guide.pdf";
+          } else if (
+            item.pathway_id === "canada-residency" ||
+            item.category === "Canada CaRMS" ||
+            item.category === "Canadian Medical"
+          ) {
+            safeUrl =
+              "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Canada-Residency-Pathway-Guide.pdf";
+          } else {
+            safeUrl =
+              "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf";
+          }
+        }
+        return normalizeResourceCategory({ ...item, file_url: safeUrl });
+      });
+      return sanitizedTable;
     }
 
-    // 2. Read from bms_settings (key: bms_uploaded_resources)
+    if (tableErr) {
+      console.warn(
+        "public.bms_resources unavailable, falling back to bms_settings JSON:",
+        tableErr.message,
+      );
+    }
+
+    // 2. Legacy fallback ONLY if public.bms_resources table does not exist or errored
     const { data: settingData } = await supabase
       .from("bms_settings")
       .select("value")
@@ -1145,42 +1182,48 @@ export async function saveUploadedResource(
 
     const updatedList = [newItem, ...existing.filter((r) => r.id !== newItem.id)];
 
-    // Try saving to bms_resources table via passcode-gated admin RPC (falls back gracefully if absent)
-    try {
-      const adminPasscode = getStoredAdminPasscode();
-      if (adminPasscode) {
-        const resourcePayload = {
-          id: newItem.id,
-          title: newItem.title,
-          category: newItem.category,
-          resource_type: newItem.resource_type,
-          description: newItem.description || "",
-          file_url: newItem.file_url,
-          filename: newItem.filename,
-          file_size: newItem.file_size || "",
-          is_gated: newItem.is_gated,
-          is_primary_guide: !!newItem.is_primary_guide,
-          pathway_id: newItem.pathway_id || "us-residency",
-          created_at: newItem.created_at,
-        };
-        const { error: rpcErr } = await supabase.rpc("bms_admin_upsert_resource", {
-          p_admin_passcode: adminPasscode,
-          p_resource: resourcePayload,
-        });
-        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.message.includes("bms_admin_upsert_resource"))) {
-          await supabase.from("bms_resources").upsert(resourcePayload);
-        }
-      }
-    } catch {
-      // Ignore if table or RPC not created yet
+    // 1. Primary write: public.bms_resources via passcode-gated admin RPC
+    const adminPasscode = getStoredAdminPasscode();
+    if (!adminPasscode) {
+      return { success: false, error: "Admin session expired. Please sign in again." };
     }
 
-    // Always persist to bms_settings via admin RPC
-    const saveRes = await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updatedList));
-    if (!saveRes.success) {
-      console.error("Error saving resource to settings:", saveRes.error);
-      return { success: false, error: saveRes.error || "Failed to save resource" };
+    const resourcePayload = {
+      id: newItem.id,
+      title: newItem.title,
+      category: newItem.category,
+      resource_type: newItem.resource_type,
+      description: newItem.description || "",
+      file_url: newItem.file_url,
+      filename: newItem.filename,
+      file_size: newItem.file_size || "",
+      is_gated: newItem.is_gated,
+      is_primary_guide: !!newItem.is_primary_guide,
+      pathway_id: newItem.pathway_id || "all-pathways",
+      created_at: newItem.created_at,
+    };
+
+    const { data: rpcData, error: rpcErr } = await supabase.rpc("bms_admin_upsert_resource", {
+      p_admin_passcode: adminPasscode,
+      p_resource: resourcePayload,
+    });
+
+    if (rpcErr || (rpcData && rpcData.success === false)) {
+      const msg = rpcErr?.message || rpcData?.error || "Failed to save resource";
+      console.error("Error saving resource via bms_admin_upsert_resource:", msg);
+      return { success: false, error: msg };
     }
+
+    if (newItem.is_primary_guide) {
+      await supabase.rpc("bms_admin_set_primary_resource", {
+        p_admin_passcode: adminPasscode,
+        p_resource_id: newItem.id,
+      });
+    }
+
+    // 2. Mirror to bms_settings JSON so legacy fallback stays synced
+    await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updatedList));
+    notifyResourcesUpdated();
 
     return { success: true, item: newItem };
   } catch (err: unknown) {
@@ -1193,19 +1236,16 @@ export async function deleteUploadedResource(id: string): Promise<boolean> {
   try {
     if (!supabase) return false;
 
-    try {
-      const adminPasscode = getStoredAdminPasscode();
-      if (adminPasscode) {
-        const { error: rpcErr } = await supabase.rpc("bms_admin_delete_resource", {
-          p_admin_passcode: adminPasscode,
-          p_resource_id: id,
-        });
-        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.message.includes("bms_admin_delete_resource"))) {
-          await supabase.from("bms_resources").delete().eq("id", id);
-        }
-      }
-    } catch {
-      // Ignore if table or RPC not created yet
+    const adminPasscode = getStoredAdminPasscode();
+    if (!adminPasscode) return false;
+
+    const { data: rpcData, error: rpcErr } = await supabase.rpc("bms_admin_delete_resource", {
+      p_admin_passcode: adminPasscode,
+      p_resource_id: id,
+    });
+    if (rpcErr || (rpcData && rpcData.success === false)) {
+      console.error("Error deleting resource via RPC:", rpcErr?.message || rpcData?.error);
+      return false;
     }
 
     const existing = await getAllUploadedResources();
@@ -1281,6 +1321,7 @@ export async function deleteUploadedResource(id: string): Promise<boolean> {
     }
 
     await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updated));
+    notifyResourcesUpdated();
 
     return true;
   } catch (err) {
@@ -1292,6 +1333,29 @@ export async function deleteUploadedResource(id: string): Promise<boolean> {
 export async function setPrimaryResource(id: string): Promise<boolean> {
   try {
     if (!supabase) return false;
+
+    const adminPasscode = getStoredAdminPasscode();
+    if (adminPasscode) {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc(
+        "bms_admin_set_primary_resource",
+        {
+          p_admin_passcode: adminPasscode,
+          p_resource_id: id,
+        },
+      );
+      if (rpcErr || (rpcData && rpcData.success === false)) {
+        console.warn(
+          "bms_admin_set_primary_resource failed, falling back to settings mirror:",
+          rpcErr?.message || rpcData?.error,
+        );
+      } else {
+        const synced = await getAllUploadedResources();
+        await updateSiteSetting("bms_uploaded_resources", JSON.stringify(synced));
+        notifyResourcesUpdated();
+        return true;
+      }
+    }
+
     const existing = await getAllUploadedResources();
     const selected = existing.find((r) => r.id === id);
     const isUk = selected?.pathway_id === "uk-residency" || selected?.category === "U.K. PLAB";
@@ -1344,6 +1408,7 @@ export async function setPrimaryResource(id: string): Promise<boolean> {
     }
 
     await updateSiteSetting("bms_uploaded_resources", JSON.stringify(existing));
+    notifyResourcesUpdated();
 
     return true;
   } catch (err) {

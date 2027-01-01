@@ -88,6 +88,15 @@ function extractGhsAmount(raw?: string | null): number | null {
   return null;
 }
 
+function syncLabelWithGhs(currentLabel: string | undefined, nextGhs: string): string {
+  const clean = nextGhs.trim();
+  if (!clean) return currentLabel || "";
+  if (currentLabel && /GHS\s*[0-9.]*/i.test(currentLabel)) {
+    return currentLabel.replace(/GHS\s*[0-9.]*/i, `GHS ${clean}`);
+  }
+  return `GHS ${clean}`;
+}
+
 function formatPathwayLabel(pathwayId?: string | null): string {
   const id = (pathwayId || "").toLowerCase().trim();
   if (id === "all-pathways" || id === "all") return "All-Access";
@@ -182,6 +191,7 @@ export function AdminSubscriptionsDashboard() {
   // Editable settings form state
   const [settingsForm, setSettingsForm] = useState<BmsSiteSettings>(DEFAULT_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingPricing, setSavingPricing] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadingUkPdf, setUploadingUkPdf] = useState(false);
   const [uploadingAusPdf, setUploadingAusPdf] = useState(false);
@@ -584,6 +594,62 @@ export function AdminSubscriptionsDashboard() {
     });
   };
 
+  // Action: Save ONLY pricing settings immediately from the Pricing card
+  const handleSavePricing = async () => {
+    const cleanSingleGhs = (settingsForm.single_price_ghs || "").replace(/[^0-9.]/g, "").trim();
+    const cleanAllGhs = (settingsForm.all_access_price_ghs || "").replace(/[^0-9.]/g, "").trim();
+    const singleNum = Number(cleanSingleGhs);
+    const allNum = Number(cleanAllGhs);
+
+    if (!cleanSingleGhs || !Number.isFinite(singleNum) || singleNum <= 0) {
+      toast.error("Please enter a valid positive Single Pathway GHS amount.");
+      return;
+    }
+    if (!cleanAllGhs || !Number.isFinite(allNum) || allNum <= 0) {
+      toast.error("Please enter a valid positive All-Access Pass GHS amount.");
+      return;
+    }
+
+    const nextSingleLabel = (settingsForm.subscription_price || "").trim() || `GHS ${cleanSingleGhs}`;
+    const nextAllLabel = (settingsForm.all_access_price || "").trim() || `GHS ${cleanAllGhs}`;
+
+    setSavingPricing(true);
+    try {
+      const [rSingleGhs, rAllGhs, rSingleLabel, rAllLabel] = await Promise.all([
+        updateSiteSetting("single_price_ghs", cleanSingleGhs),
+        updateSiteSetting("all_access_price_ghs", cleanAllGhs),
+        updateSiteSetting("subscription_price", nextSingleLabel),
+        updateSiteSetting("all_access_price", nextAllLabel),
+      ]);
+
+      const failures = [rSingleGhs, rAllGhs, rSingleLabel, rAllLabel].filter((r) => !r.success);
+      if (failures.length === 0) {
+        setSettings((prev) => ({
+          ...prev,
+          single_price_ghs: cleanSingleGhs,
+          all_access_price_ghs: cleanAllGhs,
+          subscription_price: nextSingleLabel,
+          all_access_price: nextAllLabel,
+        }));
+        setSettingsForm((prev) => ({
+          ...prev,
+          single_price_ghs: cleanSingleGhs,
+          all_access_price_ghs: cleanAllGhs,
+          subscription_price: nextSingleLabel,
+          all_access_price: nextAllLabel,
+        }));
+        toast.success(`Pricing updated: Single GHS ${cleanSingleGhs} · All-Access GHS ${cleanAllGhs}`);
+      } else {
+        toast.error(`Could not save pricing: ${failures[0]?.error || "Unknown error"}`);
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to save pricing");
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
   // Action: Save Settings
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -599,12 +665,24 @@ export function AdminSubscriptionsDashboard() {
       });
       return;
     }
+
+    const cleanSingleGhs = (settingsForm.single_price_ghs || "").replace(/[^0-9.]/g, "").trim();
+    const cleanAllGhs = (settingsForm.all_access_price_ghs || "").replace(/[^0-9.]/g, "").trim();
+    const singleNum = Number(cleanSingleGhs);
+    const allNum = Number(cleanAllGhs);
+
+    if (!cleanSingleGhs || !Number.isFinite(singleNum) || singleNum <= 0) {
+      toast.error("Please enter a valid positive Single Pathway GHS amount.");
+      return;
+    }
+    if (!cleanAllGhs || !Number.isFinite(allNum) || allNum <= 0) {
+      toast.error("Please enter a valid positive All-Access Pass GHS amount.");
+      return;
+    }
+
     setSavingSettings(true);
 
     try {
-      const cleanSingleGhs = (settingsForm.single_price_ghs || "350").replace(/[^0-9.]/g, "") || "350";
-      const cleanAllGhs = (settingsForm.all_access_price_ghs || "550").replace(/[^0-9.]/g, "") || "550";
-
       const p1 = updateSiteSetting("whatsapp_number", settingsForm.whatsapp_number);
       const p2 = updateSiteSetting(
         "whatsapp_default_message",
@@ -2099,8 +2177,14 @@ export function AdminSubscriptionsDashboard() {
                       onClick={() =>
                         setSettingsForm((prev) => ({
                           ...prev,
-                          subscription_price: `GHS ${prev.single_price_ghs || "350"}`,
-                          all_access_price: `GHS ${prev.all_access_price_ghs || "550"}`,
+                          subscription_price: syncLabelWithGhs(
+                            prev.subscription_price,
+                            prev.single_price_ghs || "",
+                          ),
+                          all_access_price: syncLabelWithGhs(
+                            prev.all_access_price,
+                            prev.all_access_price_ghs || "",
+                          ),
                         }))
                       }
                       className="font-semibold text-amber-900 dark:text-amber-100 underline hover:no-underline cursor-pointer shrink-0 self-start sm:self-auto"
@@ -2120,17 +2204,20 @@ export function AdminSubscriptionsDashboard() {
                     </Label>
                     <Input
                       id="single-charge-ghs"
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      value={settingsForm.single_price_ghs || "350"}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          single_price_ghs: e.target.value,
-                          subscription_price: `GHS ${e.target.value}`,
-                        })
-                      }
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 200"
+                      value={settingsForm.single_price_ghs ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9.]/g, "");
+                        setSettingsForm((prev) => ({
+                          ...prev,
+                          single_price_ghs: val,
+                          subscription_price: val
+                            ? syncLabelWithGhs(prev.subscription_price, val)
+                            : prev.subscription_price,
+                        }));
+                      }}
                       className="h-11 rounded-lg text-base tabular-nums"
                     />
                   </div>
@@ -2144,17 +2231,20 @@ export function AdminSubscriptionsDashboard() {
                     </Label>
                     <Input
                       id="all-charge-ghs"
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      value={settingsForm.all_access_price_ghs || "550"}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          all_access_price_ghs: e.target.value,
-                          all_access_price: `GHS ${e.target.value}`,
-                        })
-                      }
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 320"
+                      value={settingsForm.all_access_price_ghs ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9.]/g, "");
+                        setSettingsForm((prev) => ({
+                          ...prev,
+                          all_access_price_ghs: val,
+                          all_access_price: val
+                            ? syncLabelWithGhs(prev.all_access_price, val)
+                            : prev.all_access_price,
+                        }));
+                      }}
                       className="h-11 rounded-lg text-base tabular-nums"
                     />
                   </div>
@@ -2172,7 +2262,7 @@ export function AdminSubscriptionsDashboard() {
                       onChange={(e) =>
                         setSettingsForm({ ...settingsForm, subscription_price: e.target.value })
                       }
-                      placeholder="GHS 350"
+                      placeholder="GHS 200"
                       className="h-11 rounded-lg text-base"
                     />
                   </div>
@@ -2190,10 +2280,32 @@ export function AdminSubscriptionsDashboard() {
                       onChange={(e) =>
                         setSettingsForm({ ...settingsForm, all_access_price: e.target.value })
                       }
-                      placeholder="GHS 550"
+                      placeholder="GHS 320"
                       className="h-11 rounded-lg text-base"
                     />
                   </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-border pt-4">
+                  <p className="text-sm text-muted-foreground tabular-nums">
+                    Paystack will charge{" "}
+                    <strong className="text-foreground">
+                      GHS {settingsForm.single_price_ghs || "—"}
+                    </strong>{" "}
+                    (Single) ·{" "}
+                    <strong className="text-foreground">
+                      GHS {settingsForm.all_access_price_ghs || "—"}
+                    </strong>{" "}
+                    (All-Access)
+                  </p>
+                  <Button
+                    type="button"
+                    onClick={handleSavePricing}
+                    disabled={savingPricing}
+                    className="h-10 rounded-lg bg-[#10B981] px-5 text-sm font-semibold text-white shadow-none hover:bg-[#059669] cursor-pointer shrink-0"
+                  >
+                    {savingPricing ? "Saving pricing..." : "Save pricing"}
+                  </Button>
                 </div>
               </div>
             </section>
@@ -2427,8 +2539,8 @@ export function AdminSubscriptionsDashboard() {
                       </div>
 
                       <Input
-                        type="url"
-                        placeholder="Optional direct PDF URL (https://...)"
+                        type="text"
+                        placeholder="Optional direct PDF URL (https://... or /file.pdf)"
                         value={guide.formUrl}
                         onChange={(e) => guide.onFormUrlChange(e.target.value)}
                         className="h-10 rounded-lg text-sm font-mono"

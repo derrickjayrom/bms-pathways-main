@@ -45,6 +45,7 @@ import {
 import {
   getSiteSettings,
   validateActiveSubscription,
+  SUBSCRIPTION_UPDATED_EVENT,
   saveSubscribedSession,
   getSavedSubscriptionSession,
   clearSubscriptionSession,
@@ -89,32 +90,37 @@ export function UkPostgraduatePathwayPage() {
     getSiteSettings().then((s) => setSiteSettings(s));
     getAllUploadedResources().then((res) => setPathwayResources(res));
 
-    validateActiveSubscription("uk-postgraduate").then((result) => {
-      if (result.isValid && result.subscription) {
-        setIsSubscribed(true);
-        setActiveSession({
-          id: result.subscription.id,
-          email: result.subscription.email,
-          reference_code: result.subscription.reference_code,
-          full_name: result.subscription.full_name,
-          status: result.subscription.status,
-          verified_at: new Date().toISOString(),
-          bound_device_id: result.subscription.bound_device_id,
-          pathway_id: result.subscription.pathway_id,
-        });
-      } else {
-        setIsSubscribed(false);
-        setActiveSession(null);
-        if (result.status === "device_mismatch") {
-          toast.error("Access Blocked: Registered to Another Device", {
-            description:
-              result.reason ||
-              "This subscription is bound to another device. Sharing accounts across multiple users is strictly prohibited.",
-            duration: 9000,
+    const syncSubscription = () => {
+      validateActiveSubscription("uk-postgraduate").then((result) => {
+        if (result.isValid && result.subscription) {
+          setIsSubscribed(true);
+          setActiveSession({
+            id: result.subscription.id,
+            email: result.subscription.email,
+            reference_code: result.subscription.reference_code,
+            full_name: result.subscription.full_name,
+            status: result.subscription.status,
+            verified_at: new Date().toISOString(),
+            bound_device_id: result.subscription.bound_device_id,
+            pathway_id: result.subscription.pathway_id,
           });
+        } else {
+          setIsSubscribed(false);
+          setActiveSession(null);
+          if (result.status === "device_mismatch") {
+            toast.error("Access Blocked: Registered to Another Device", {
+              description:
+                result.reason ||
+                "This subscription is bound to another device. Sharing accounts across multiple users is strictly prohibited.",
+              duration: 9000,
+            });
+          }
         }
-      }
-    });
+      });
+    };
+
+    syncSubscription();
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSubscription);
 
     // Load saved completed stages from localStorage
     try {
@@ -129,6 +135,8 @@ export function UkPostgraduatePathwayPage() {
     } catch {
       // ignore
     }
+
+    return () => window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSubscription);
   }, []);
 
   const handleToggleStageCompletion = (stageId: string) => {
@@ -360,7 +368,7 @@ export function UkPostgraduatePathwayPage() {
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Button
-                  onClick={handleOpenPdf}
+                  onClick={handleDownloadClick}
                   size="lg"
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl px-6 h-12 shadow-md cursor-pointer transition-all"
                 >

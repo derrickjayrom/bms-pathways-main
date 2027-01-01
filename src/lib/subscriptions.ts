@@ -1,3 +1,4 @@
+import paystackMigrationSql from "../../supabase/migrations/20261226000000_paystack_and_rls_hardening.sql?raw";
 import { supabase } from "@/utils/supabase";
 
 export interface PathwaySubscription {
@@ -10,6 +11,12 @@ export interface PathwaySubscription {
   pathway_id: string;
   status: "pending" | "approved" | "rejected";
   amount_paid?: string | undefined;
+  amount_minor?: number | null | undefined;
+  currency?: string | undefined;
+  payment_provider?: string | undefined;
+  paystack_reference?: string | null | undefined;
+  payment_channel?: string | null | undefined;
+  paid_at?: string | null | undefined;
   approved_at?: string | null | undefined;
   notes?: string | null | undefined;
   bound_device_id?: string | null | undefined;
@@ -38,6 +45,8 @@ export interface BmsSiteSettings {
   whatsapp_default_message: string;
   subscription_price: string;
   all_access_price?: string | undefined;
+  single_price_ghs?: string | undefined;
+  all_access_price_ghs?: string | undefined;
   admin_passcode: string;
   enable_device_binding?: string | undefined;
   guide_pdf_url?: string | undefined;
@@ -53,10 +62,12 @@ export interface BmsSiteSettings {
 export const DEFAULT_SETTINGS: BmsSiteSettings = {
   whatsapp_number: "+233240241399",
   whatsapp_default_message:
-    "Hello BMS! I would like to activate my subscription for the {pathway} Roadmap & Complete Guide. My reference code is: {code} and email: {email}.",
-  subscription_price: "$25 / GHS 350",
-  all_access_price: "$40 / GHS 550",
-  admin_passcode: "bms-admin-2025",
+    "Hello BMS! I need help with my pathway subscription. My reference code is: {code} and email: {email}.",
+  subscription_price: "GHS 350",
+  all_access_price: "GHS 550",
+  single_price_ghs: "350",
+  all_access_price_ghs: "550",
+  admin_passcode: "",
   enable_device_binding: "false",
   guide_pdf_url:
     "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf",
@@ -73,6 +84,51 @@ export const DEFAULT_SETTINGS: BmsSiteSettings = {
 };
 
 export const ADMIN_SESSION_KEY = "bms_admin_session_auth";
+export const ADMIN_PASSCODE_SESSION_KEY = "bms_admin_session_passcode";
+export const SUBSCRIPTION_UPDATED_EVENT = "bms:subscription-updated";
+
+export function getStoredAdminPasscode(): string {
+  if (typeof sessionStorage === "undefined") return "";
+  return sessionStorage.getItem(ADMIN_PASSCODE_SESSION_KEY) || "";
+}
+
+export function setStoredAdminPasscode(passcode: string): void {
+  if (typeof sessionStorage === "undefined") return;
+  if (passcode) {
+    sessionStorage.setItem(ADMIN_PASSCODE_SESSION_KEY, passcode);
+  } else {
+    sessionStorage.removeItem(ADMIN_PASSCODE_SESSION_KEY);
+  }
+}
+
+export function notifySubscriptionUpdated(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(SUBSCRIPTION_UPDATED_EVENT));
+}
+
+export async function verifyAdminPasscode(passcode: string): Promise<{
+  valid: boolean;
+  error?: string;
+}> {
+  const clean = passcode.trim();
+  if (!clean) return { valid: false, error: "Please enter the admin passcode." };
+  if (!supabase) return { valid: false, error: "Database client is not initialized." };
+
+  try {
+    const { data, error } = await supabase.rpc("bms_admin_verify_passcode", {
+      p_admin_passcode: clean,
+    });
+    if (error) {
+      return { valid: false, error: error.message };
+    }
+    return { valid: data === true };
+  } catch (err) {
+    return {
+      valid: false,
+      error: err instanceof Error ? err.message : "Could not verify passcode.",
+    };
+  }
+}
 
 /**
  * Returns the bundled local public fallback path for a roadmap guide PDF
@@ -364,11 +420,26 @@ export async function getSiteSettings(): Promise<BmsSiteSettings> {
     }
 
     if (data && data.length > 0) {
+      const presentKeys = new Set<string>();
       data.forEach((row: { key: string; value: string }) => {
+        presentKeys.add(row.key);
         if (row.key in settings) {
           (settings as unknown as Record<string, string>)[row.key] = row.value;
         }
       });
+
+      if (!presentKeys.has("single_price_ghs")) {
+        const match = settings.subscription_price?.match(/GHS\s*([0-9]+(?:\.[0-9]+)?)/i);
+        if (match && match[1]) {
+          settings.single_price_ghs = match[1];
+        }
+      }
+      if (!presentKeys.has("all_access_price_ghs")) {
+        const match = settings.all_access_price?.match(/GHS\s*([0-9]+(?:\.[0-9]+)?)/i);
+        if (match && match[1]) {
+          settings.all_access_price_ghs = match[1];
+        }
+      }
     }
 
     // Sanitize any accidentally pasted Supabase dashboard URLs
@@ -388,19 +459,29 @@ export async function getSiteSettings(): Promise<BmsSiteSettings> {
 export async function updateSiteSetting(
   key: keyof BmsSiteSettings | string,
   value: string,
+  adminPasscode?: string,
 ): Promise<{ success: boolean; error?: string }> {
   try {
     if (!supabase) return { success: false, error: "Database client is not initialized" };
 
-    const { error } = await supabase.from("bms_settings").upsert({
-      key,
-      value,
-      updated_at: new Date().toISOString(),
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) {
+      return { success: false, error: "Admin session expired. Please sign in again." };
+    }
+
+    const { data, error } = await supabase.rpc("bms_admin_upsert_setting", {
+      p_admin_passcode: passcode,
+      p_key: String(key),
+      p_value: value,
     });
 
     if (error) {
       console.error(`Error updating setting ${key}:`, error);
       return { success: false, error: error.message };
+    }
+
+    if (data && data.success === false) {
+      return { success: false, error: data.error || "Invalid admin passcode" };
     }
 
     return { success: true };
@@ -435,15 +516,22 @@ export async function checkDatabaseSetup(): Promise<{
       missing.push("bms_settings");
     }
 
-    const { error: subsErr } = await supabase.from("pathway_subscriptions").select("id").limit(1);
-    if (subsErr && (subsErr.code === "PGRST205" || subsErr.message.includes("schema cache"))) {
-      missing.push("pathway_subscriptions");
+    const { error: rpcErr } = await supabase.rpc("bms_verify_subscription", {
+      p_query: "__healthcheck__",
+    });
+    if (
+      rpcErr &&
+      (rpcErr.code === "PGRST202" ||
+        rpcErr.message.includes("schema cache") ||
+        rpcErr.message.includes("bms_verify_subscription"))
+    ) {
+      missing.push("pathway_subscriptions (Paystack migration RPCs)");
     }
 
     return {
       tablesExist: missing.length === 0,
       missingTables: missing,
-      error: settingsErr?.message || subsErr?.message,
+      error: settingsErr?.message || rpcErr?.message,
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Database check failed";
@@ -1057,36 +1145,41 @@ export async function saveUploadedResource(
 
     const updatedList = [newItem, ...existing.filter((r) => r.id !== newItem.id)];
 
-    // Try saving to bms_resources table if available
+    // Try saving to bms_resources table via passcode-gated admin RPC (falls back gracefully if absent)
     try {
-      await supabase.from("bms_resources").upsert({
-        id: newItem.id,
-        title: newItem.title,
-        category: newItem.category,
-        resource_type: newItem.resource_type,
-        description: newItem.description || "",
-        file_url: newItem.file_url,
-        filename: newItem.filename,
-        file_size: newItem.file_size || "",
-        is_gated: newItem.is_gated,
-        is_primary_guide: !!newItem.is_primary_guide,
-        pathway_id: newItem.pathway_id || "us-residency",
-        created_at: newItem.created_at,
-      });
+      const adminPasscode = getStoredAdminPasscode();
+      if (adminPasscode) {
+        const resourcePayload = {
+          id: newItem.id,
+          title: newItem.title,
+          category: newItem.category,
+          resource_type: newItem.resource_type,
+          description: newItem.description || "",
+          file_url: newItem.file_url,
+          filename: newItem.filename,
+          file_size: newItem.file_size || "",
+          is_gated: newItem.is_gated,
+          is_primary_guide: !!newItem.is_primary_guide,
+          pathway_id: newItem.pathway_id || "us-residency",
+          created_at: newItem.created_at,
+        };
+        const { error: rpcErr } = await supabase.rpc("bms_admin_upsert_resource", {
+          p_admin_passcode: adminPasscode,
+          p_resource: resourcePayload,
+        });
+        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.message.includes("bms_admin_upsert_resource"))) {
+          await supabase.from("bms_resources").upsert(resourcePayload);
+        }
+      }
     } catch {
-      // Ignore if table not created
+      // Ignore if table or RPC not created yet
     }
 
-    // Always persist to bms_settings as JSON array
-    const { error } = await supabase.from("bms_settings").upsert({
-      key: "bms_uploaded_resources",
-      value: JSON.stringify(updatedList),
-      updated_at: new Date().toISOString(),
-    });
-
-    if (error) {
-      console.error("Error saving resource to settings:", error);
-      return { success: false, error: error.message };
+    // Always persist to bms_settings via admin RPC
+    const saveRes = await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updatedList));
+    if (!saveRes.success) {
+      console.error("Error saving resource to settings:", saveRes.error);
+      return { success: false, error: saveRes.error || "Failed to save resource" };
     }
 
     return { success: true, item: newItem };
@@ -1101,9 +1194,18 @@ export async function deleteUploadedResource(id: string): Promise<boolean> {
     if (!supabase) return false;
 
     try {
-      await supabase.from("bms_resources").delete().eq("id", id);
+      const adminPasscode = getStoredAdminPasscode();
+      if (adminPasscode) {
+        const { error: rpcErr } = await supabase.rpc("bms_admin_delete_resource", {
+          p_admin_passcode: adminPasscode,
+          p_resource_id: id,
+        });
+        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.message.includes("bms_admin_delete_resource"))) {
+          await supabase.from("bms_resources").delete().eq("id", id);
+        }
+      }
     } catch {
-      // Ignore
+      // Ignore if table or RPC not created yet
     }
 
     const existing = await getAllUploadedResources();
@@ -1178,11 +1280,7 @@ export async function deleteUploadedResource(id: string): Promise<boolean> {
       }
     }
 
-    await supabase.from("bms_settings").upsert({
-      key: "bms_uploaded_resources",
-      value: JSON.stringify(updated),
-      updated_at: new Date().toISOString(),
-    });
+    await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updated));
 
     return true;
   } catch (err) {
@@ -1245,11 +1343,7 @@ export async function setPrimaryResource(id: string): Promise<boolean> {
       }
     }
 
-    await supabase.from("bms_settings").upsert({
-      key: "bms_uploaded_resources",
-      value: JSON.stringify(existing),
-      updated_at: new Date().toISOString(),
-    });
+    await updateSiteSetting("bms_uploaded_resources", JSON.stringify(existing));
 
     return true;
   } catch (err) {
@@ -1258,174 +1352,7 @@ export async function setPrimaryResource(id: string): Promise<boolean> {
   }
 }
 
-export const BMS_DATABASE_SETUP_SQL = `-- Run this in your Supabase SQL Editor (supabase.com/dashboard -> SQL Editor)
-
--- 1. Create pathway_subscriptions table with Anti-Sharing Device Security
-create table if not exists public.pathway_subscriptions (
-  id uuid primary key default gen_random_uuid(),
-  created_at timestamptz default timezone('utc'::text, now()) not null,
-  reference_code text unique not null,
-  full_name text not null,
-  email text not null,
-  phone_whatsapp text not null,
-  pathway_id text default 'us-residency' not null,
-  status text default 'pending' not null,
-  amount_paid text default '',
-  approved_at timestamptz,
-  notes text,
-  bound_device_id text,
-  last_device_name text,
-  last_accessed_at timestamptz,
-  device_reset_count integer default 0
-);
-
--- Ensure security columns exist if table was already created earlier
-alter table public.pathway_subscriptions
-  add column if not exists bound_device_id text,
-  add column if not exists last_device_name text,
-  add column if not exists last_accessed_at timestamptz,
-  add column if not exists device_reset_count integer default 0;
-
--- 2. Create bms_settings table for WhatsApp, pricing & admin PIN
-create table if not exists public.bms_settings (
-  key text primary key,
-  value text not null,
-  description text,
-  updated_at timestamptz default timezone('utc'::text, now()) not null
-);
-
--- 3. Seed default settings
-insert into public.bms_settings (key, value, description)
-values
-  ('whatsapp_number', '+233240000000', 'Admin WhatsApp contact number with country code'),
-  ('whatsapp_default_message', 'Hello BMS! I would like to activate my subscription for the U.S. Residency Pathway Roadmap & Complete Guide. My reference code is: {code} and email: {email}.', 'Template message opened when user clicks Chat on WhatsApp'),
-  ('subscription_price', '$25 / GHS 350', 'Display price for single pathway roadmap & guide access'),
-  ('all_access_price', '$40 / GHS 550', 'Display price for All-Access Pass (U.S., U.K., Australia & Canada)'),
-  ('admin_passcode', 'bms-admin-2025', 'Passcode to access the /admin/subscriptions dashboard'),
-  ('guide_pdf_url', '', 'Direct URL to download complete guide PDF'),
-  ('guide_pdf_filename', '', 'Display filename of the uploaded guide PDF'),
-  ('uk_guide_pdf_url', '', 'Direct URL to download U.K. PLAB complete guide PDF'),
-  ('uk_guide_pdf_filename', '', 'Display filename of the uploaded U.K. PLAB guide PDF'),
-  ('australia_guide_pdf_url', '', 'Direct URL to download Australian Medical complete guide PDF'),
-  ('australia_guide_pdf_filename', '', 'Display filename of the uploaded Australian Medical guide PDF'),
-  ('canada_guide_pdf_url', '', 'Direct URL to download Canada CaRMS complete guide PDF'),
-  ('canada_guide_pdf_filename', '', 'Display filename of the uploaded Canada CaRMS guide PDF')
-on conflict (key) do nothing;
-
--- 4. Create Indexes
-create index if not exists idx_pathway_subs_email on public.pathway_subscriptions(lower(email));
-create index if not exists idx_pathway_subs_status on public.pathway_subscriptions(status);
-create index if not exists idx_pathway_subs_ref on public.pathway_subscriptions(reference_code);
-create index if not exists idx_pathway_subs_device on public.pathway_subscriptions(bound_device_id);
-
--- 5. Enable Row Level Security & Access Policies
-alter table public.pathway_subscriptions enable row level security;
-alter table public.bms_settings enable row level security;
-
--- Public can submit subscription requests
-drop policy if exists "Allow public insert on pathway_subscriptions" on public.pathway_subscriptions;
-create policy "Allow public insert on pathway_subscriptions" on public.pathway_subscriptions for insert to anon, authenticated with check (true);
-
--- Public can read to verify reference code, status, and device binding
-drop policy if exists "Allow public read on pathway_subscriptions" on public.pathway_subscriptions;
-create policy "Allow public read on pathway_subscriptions" on public.pathway_subscriptions for select to anon, authenticated using (true);
-
--- Device binding updates: allow client to register device_id and last access time
-drop policy if exists "Allow update on pathway_subscriptions" on public.pathway_subscriptions;
-create policy "Allow update on pathway_subscriptions" on public.pathway_subscriptions for update to anon, authenticated using (true) with check (true);
-
-drop policy if exists "Allow delete on pathway_subscriptions" on public.pathway_subscriptions;
-create policy "Allow delete on pathway_subscriptions" on public.pathway_subscriptions for delete to anon, authenticated using (true);
-
-drop policy if exists "Allow public read on bms_settings" on public.bms_settings;
-create policy "Allow public read on bms_settings" on public.bms_settings for select to anon, authenticated using (true);
-
-drop policy if exists "Allow update on bms_settings" on public.bms_settings;
-create policy "Allow update on bms_settings" on public.bms_settings for update to anon, authenticated using (true) with check (true);
-
-drop policy if exists "Allow insert on bms_settings" on public.bms_settings;
-create policy "Allow insert on bms_settings" on public.bms_settings for insert to anon, authenticated with check (true);
-
--- 6. Storage bucket for PDF guide upload & downloads (Private with Signed URLs)
-insert into storage.buckets (id, name, public)
-values ('pathway-guides', 'pathway-guides', false)
-on conflict (id) do update set public = false;
-
-create policy "Allow select on pathway-guides for signed urls"
-  on storage.objects for select
-  to anon, authenticated
-  using (bucket_id = 'pathway-guides');
-
-create policy "Allow uploads to pathway-guides"
-  on storage.objects for insert
-  to anon, authenticated
-  with check (bucket_id = 'pathway-guides');
-
-create policy "Allow updates on pathway-guides"
-  on storage.objects for update
-  to anon, authenticated
-  using (bucket_id = 'pathway-guides');
-
--- 7. Secure Admin RPC Functions (Verifies admin passcode before changing sensitive data)
-create or replace function public.bms_admin_update_subscription(
-  p_admin_passcode text,
-  p_subscription_id uuid,
-  p_status text default null,
-  p_notes text default null,
-  p_reset_device boolean default false
-) returns jsonb
-language plpgsql
-security definer
-as $$
-declare
-  v_actual_passcode text;
-begin
-  select value into v_actual_passcode from public.bms_settings where key = 'admin_passcode';
-  if v_actual_passcode is not null and p_admin_passcode != v_actual_passcode then
-    return jsonb_build_object('success', false, 'error', 'Invalid admin passcode');
-  end if;
-
-  update public.pathway_subscriptions
-  set
-    status = coalesce(p_status, status),
-    notes = coalesce(p_notes, notes),
-    approved_at = case when p_status = 'approved' then now() when p_status is not null and p_status != 'approved' then null else approved_at end,
-    bound_device_id = case when p_reset_device then null else bound_device_id end,
-    last_device_name = case when p_reset_device then null else last_device_name end,
-    device_reset_count = case when p_reset_device then coalesce(device_reset_count, 0) + 1 else device_reset_count end
-  where id = p_subscription_id;
-
-  return jsonb_build_object('success', true);
-end;
-$$;
-
-create or replace function public.bms_admin_delete_subscription(
-  p_admin_passcode text,
-  p_subscription_id uuid
-) returns jsonb
-language plpgsql
-security definer
-as $$
-declare
-  v_actual_passcode text;
-begin
-  select value into v_actual_passcode from public.bms_settings where key = 'admin_passcode';
-  if v_actual_passcode is not null and p_admin_passcode != v_actual_passcode then
-    return jsonb_build_object('success', false, 'error', 'Invalid admin passcode');
-  end if;
-
-  delete from public.pathway_subscriptions where id = p_subscription_id;
-  return jsonb_build_object('success', true);
-end;
-$$;
-
--- 8. Realtime live sync for immediate access activation / revocation
-do $$
-begin
-  alter publication supabase_realtime add table public.pathway_subscriptions;
-exception when others then
-  null;
-end $$;`;
+export const BMS_DATABASE_SETUP_SQL = paystackMigrationSql;
 
 export const BMS_STORAGE_FIX_SQL = `-- Run this in your Supabase SQL Editor (supabase.com/dashboard/project/owurtseimitnofbdepoq/sql/new)
 -- This creates the 'pathway-guides' bucket and allows PDF guide uploads and downloads.
@@ -1483,6 +1410,145 @@ export function generateReferenceCode(): string {
 
 export function cleanPhoneNumber(phone: string): string {
   return phone.replace(/[^0-9]/g, "");
+}
+
+export type GhanaMobileNetwork = "MTN" | "Telecel" | "AT" | "International" | "Invalid";
+
+export interface ParsedPhoneResult {
+  valid: boolean;
+  isGhana: boolean;
+  e164: string;
+  localFormat: string;
+  displayFormat: string;
+  network: GhanaMobileNetwork;
+  networkLabel: string;
+  error?: string | undefined;
+}
+
+const GHANA_PREFIX_MAP: Record<string, { network: "MTN" | "Telecel" | "AT"; label: string }> = {
+  "024": { network: "MTN", label: "MTN MoMo" },
+  "025": { network: "MTN", label: "MTN MoMo" },
+  "053": { network: "MTN", label: "MTN MoMo" },
+  "054": { network: "MTN", label: "MTN MoMo" },
+  "055": { network: "MTN", label: "MTN MoMo" },
+  "059": { network: "MTN", label: "MTN MoMo" },
+  "020": { network: "Telecel", label: "Telecel Cash" },
+  "050": { network: "Telecel", label: "Telecel Cash" },
+  "026": { network: "AT", label: "AT Money" },
+  "027": { network: "AT", label: "AT Money" },
+  "056": { network: "AT", label: "AT Money" },
+  "057": { network: "AT", label: "AT Money" },
+};
+
+export function parseAndValidateGhanaPhone(raw: string): ParsedPhoneResult {
+  const trimmed = (raw || "").trim();
+  const compact = trimmed.replace(/[\s\-().]/g, "");
+
+  if (!compact) {
+    return {
+      valid: false,
+      isGhana: false,
+      e164: "",
+      localFormat: "",
+      displayFormat: "",
+      network: "Invalid",
+      networkLabel: "",
+      error: "Please enter your mobile number.",
+    };
+  }
+
+  // Non-Ghana international number (+ followed by non-233 country code)
+  if (compact.startsWith("+") && !compact.startsWith("+233")) {
+    const intlDigits = compact.slice(1).replace(/[^0-9]/g, "");
+    if (/^\+[0-9]{10,15}$/.test(compact) && intlDigits.length >= 10 && intlDigits.length <= 15) {
+      return {
+        valid: true,
+        isGhana: false,
+        e164: `+${intlDigits}`,
+        localFormat: `+${intlDigits}`,
+        displayFormat: `+${intlDigits}`,
+        network: "International",
+        networkLabel: "International (Card)",
+      };
+    }
+    return {
+      valid: false,
+      isGhana: false,
+      e164: "",
+      localFormat: "",
+      displayFormat: "",
+      network: "Invalid",
+      networkLabel: "",
+      error: "Enter a valid international number (e.g. +447700900123) or a 10-digit Ghana number.",
+    };
+  }
+
+  // Reject stray non-digit characters (other than optional leading +)
+  if (!/^\+?[0-9]+$/.test(compact)) {
+    return {
+      valid: false,
+      isGhana: false,
+      e164: "",
+      localFormat: "",
+      displayFormat: "",
+      network: "Invalid",
+      networkLabel: "",
+      error: "Phone number should contain digits only.",
+    };
+  }
+
+  const digits = compact.replace(/[^0-9]/g, "");
+  let local = "";
+
+  if (digits.length === 13 && digits.startsWith("2330")) {
+    local = "0" + digits.slice(4);
+  } else if (digits.length === 12 && digits.startsWith("233")) {
+    local = "0" + digits.slice(3);
+  } else if (digits.length === 10 && digits.startsWith("0")) {
+    local = digits;
+  } else if (digits.length === 9 && (digits.startsWith("2") || digits.startsWith("5"))) {
+    local = "0" + digits;
+  } else {
+    return {
+      valid: false,
+      isGhana: false,
+      e164: "",
+      localFormat: "",
+      displayFormat: "",
+      network: "Invalid",
+      networkLabel: "",
+      error: "Enter a valid 10-digit Ghana mobile number (e.g. 024 123 4567).",
+    };
+  }
+
+  const prefix = local.slice(0, 3);
+  const carrier = GHANA_PREFIX_MAP[prefix];
+
+  if (!carrier) {
+    return {
+      valid: false,
+      isGhana: true,
+      e164: "",
+      localFormat: local,
+      displayFormat: local,
+      network: "Invalid",
+      networkLabel: "",
+      error: `Unrecognized Ghana mobile prefix (${prefix}). Use an MTN, Telecel, or AT number.`,
+    };
+  }
+
+  const e164 = `+233${local.slice(1)}`;
+  const displayFormat = `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`;
+
+  return {
+    valid: true,
+    isGhana: true,
+    e164,
+    localFormat: local,
+    displayFormat,
+    network: carrier.network,
+    networkLabel: carrier.label,
+  };
 }
 
 export function buildWhatsAppLink(
@@ -1545,8 +1611,143 @@ export function buildAdminWhatsAppReplyLink(
 }
 
 // ---------------------------------------------------------------------------
-// 4. SUBSCRIPTION USER FLOW
+// 4. AUTOMATED PAYSTACK CHECKOUT & SUBSCRIPTION VERIFICATION
 // ---------------------------------------------------------------------------
+
+export interface PaystackInitResponse {
+  success: boolean;
+  already_approved?: boolean | undefined;
+  authorization_url?: string;
+  access_code?: string;
+  reference?: string;
+  amount_ghs?: number;
+  amount_minor?: number;
+  currency?: string;
+  subscription?: PathwaySubscription;
+  error?: string;
+}
+
+export async function initializePaystackCheckout(payload: {
+  fullName?: string | undefined;
+  email?: string | undefined;
+  phoneWhatsApp?: string | undefined;
+  network?: string | undefined;
+  pathwayId?: string | undefined;
+  tier: "single" | "all";
+  callbackUrl?: string | undefined;
+}): Promise<PaystackInitResponse> {
+  if (!supabase) {
+    return { success: false, error: "Database connection not available." };
+  }
+
+  try {
+    const callbackUrl =
+      payload.callbackUrl ||
+      (typeof window !== "undefined"
+        ? (() => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("trxref");
+            url.searchParams.delete("reference");
+            url.searchParams.set("paystack_callback", "1");
+            return url.toString();
+          })()
+        : undefined);
+
+    const { data, error } = await supabase.functions.invoke("paystack-init", {
+      body: {
+        fullName: (payload.fullName || "").trim(),
+        email: (payload.email || "").trim().toLowerCase(),
+        phoneWhatsApp: (payload.phoneWhatsApp || "").trim(),
+        network: (payload.network || "").trim() || undefined,
+        pathwayId: payload.pathwayId || "us-residency",
+        tier: payload.tier,
+        callbackUrl,
+      },
+    });
+
+    if (error) {
+      let detail = error.message || "Could not start Paystack checkout.";
+      const context = (error as { context?: Response }).context;
+      if (context && typeof context.json === "function") {
+        const errBody = (await context.json().catch(() => null)) as { error?: string } | null;
+        if (errBody?.error) detail = errBody.error;
+      }
+      return { success: false, error: detail };
+    }
+
+    if (data?.already_approved && data?.subscription) {
+      return data as PaystackInitResponse;
+    }
+
+    if (!data?.success || !data?.authorization_url) {
+      return {
+        success: false,
+        error: data?.error || "Paystack did not return a checkout link. Please try again.",
+      };
+    }
+
+    return data as PaystackInitResponse;
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to connect to payment service.",
+    };
+  }
+}
+
+export async function verifyPaystackPayment(reference: string): Promise<{
+  success: boolean;
+  status: "approved" | "pending" | "failed" | "not_found" | "mismatch";
+  subscription?: PathwaySubscription | undefined;
+  error?: string | undefined;
+}> {
+  const cleanRef = reference.trim();
+  if (!cleanRef) {
+    return { success: false, status: "not_found", error: "Missing payment reference." };
+  }
+  if (!supabase) {
+    return { success: false, status: "failed", error: "Database connection unavailable." };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke("paystack-verify", {
+      body: {
+        reference: cleanRef,
+        deviceId: getOrCreateDeviceId(),
+        deviceName: getDeviceFriendlyName(),
+      },
+    });
+
+    if (error) {
+      let detail = error.message || "Could not verify payment.";
+      const context = (error as { context?: Response }).context;
+      if (context && typeof context.json === "function") {
+        const errBody = (await context.json().catch(() => null)) as {
+          error?: string;
+          status?: "pending" | "failed" | "not_found" | "mismatch";
+        } | null;
+        if (errBody?.error) detail = errBody.error;
+        if (errBody?.status) {
+          return { success: false, status: errBody.status, error: detail };
+        }
+      }
+      return { success: false, status: "failed", error: detail };
+    }
+
+    return {
+      success: Boolean(data?.success),
+      status: data?.status || (data?.success ? "approved" : "failed"),
+      subscription: data?.subscription as PathwaySubscription | undefined,
+      error: data?.error,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      status: "failed",
+      error: err instanceof Error ? err.message : "Payment verification failed.",
+    };
+  }
+}
 
 export async function submitSubscriptionRequest(payload: {
   fullName: string;
@@ -1554,40 +1755,18 @@ export async function submitSubscriptionRequest(payload: {
   phoneWhatsApp: string;
   pathwayId?: string;
 }): Promise<{ success: boolean; data?: PathwaySubscription; error?: string }> {
-  const refCode = generateReferenceCode();
-  const normalizedEmail = payload.email.trim().toLowerCase();
-
-  const record = {
-    reference_code: refCode,
-    full_name: payload.fullName.trim(),
-    email: normalizedEmail,
-    phone_whatsapp: payload.phoneWhatsApp.trim(),
-    pathway_id: payload.pathwayId || "us-residency",
-    status: "pending" as const,
-    created_at: new Date().toISOString(),
-  };
-
-  try {
-    if (!supabase) {
-      return { success: false, error: "Database connection not available" };
-    }
-
-    const { data, error } = await supabase
-      .from("pathway_subscriptions")
-      .insert(record)
-      .select()
-      .single();
-
-    if (error) {
-      console.error("Error creating subscription record:", error);
-      return { success: false, error: error.message };
-    }
-
-    return { success: true, data: data as PathwaySubscription };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to submit request";
-    return { success: false, error: message };
+  const initRes = await initializePaystackCheckout({
+    fullName: payload.fullName,
+    email: payload.email,
+    phoneWhatsApp: payload.phoneWhatsApp,
+    pathwayId: payload.pathwayId,
+    tier:
+      payload.pathwayId === "all-pathways" || payload.pathwayId === "all" ? "all" : "single",
+  });
+  if (!initRes.success || !initRes.subscription) {
+    return { success: false, error: initRes.error || "Could not start payment checkout." };
   }
+  return { success: true, data: initRes.subscription };
 }
 
 export async function verifySubscriptionStatus(
@@ -1597,9 +1776,9 @@ export async function verifySubscriptionStatus(
   targetPathwayId?: string,
 ): Promise<{
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
-  subscription?: PathwaySubscription;
-  boundDeviceName?: string;
-  errorMessage?: string;
+  subscription?: PathwaySubscription | undefined;
+  boundDeviceName?: string | undefined;
+  errorMessage?: string | undefined;
 }> {
   const clean = query.trim().toLowerCase();
   if (!clean)
@@ -1611,155 +1790,147 @@ export async function verifySubscriptionStatus(
   try {
     if (!supabase) return { status: "not_found", errorMessage: "Database connection unavailable." };
 
-    // Search by email or reference code
-    const isEmail = clean.includes("@");
-    let queryBuilder = supabase.from("pathway_subscriptions").select("*");
+    const { data, error } = await supabase.rpc("bms_verify_subscription", {
+      p_query: query.trim(),
+      p_device_id: currentDeviceId,
+      p_device_name: currentDeviceName,
+      p_target_pathway_id: targetPathwayId || null,
+    });
 
-    if (isEmail) {
-      queryBuilder = queryBuilder.ilike("email", clean);
-    } else {
-      queryBuilder = queryBuilder.ilike("reference_code", clean.toUpperCase());
-    }
-
-    const { data, error } = await queryBuilder.order("created_at", { ascending: false });
-
-    if (error || !data || data.length === 0) {
+    if (error || !data) {
+      console.error("Error verifying subscription via RPC:", error);
       return {
         status: "not_found",
-        errorMessage: "No subscription record found for this email or reference code.",
+        errorMessage: "Unable to verify subscription right now. Please try again in a moment.",
       };
     }
 
-    // If multiple entries exist, prioritize approved entries matching targetPathwayId, then any approved, then most recent
-    const approvedSubs = (data as PathwaySubscription[]).filter((row) => row.status === "approved");
-    const matchingApproved = approvedSubs.find((row) => hasPathwayAccess(row.pathway_id, targetPathwayId));
-    const targetSub = (matchingApproved || approvedSubs[0] || data[0]) as PathwaySubscription;
+    const res = data as {
+      found?: boolean;
+      status?: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
+      subscription?: PathwaySubscription;
+      bound_device_name?: string;
+      error_message?: string;
+    };
 
-    if (targetSub.status !== "approved") {
+    if (!res.found || res.status === "not_found") {
       return {
-        status: (targetSub.status as "pending" | "rejected") || "not_found",
-        subscription: targetSub,
+        status: "not_found",
         errorMessage:
-          targetSub.status === "pending"
-            ? "Your subscription is currently pending admin verification on WhatsApp."
-            : "This subscription request was marked as rejected. Please contact BMS administration.",
+          res.error_message || "No subscription record found for this email or reference code.",
       };
     }
 
-    // CHECK PATHWAY SPECIFIC AUTHORIZATION
-    if (targetPathwayId && !hasPathwayAccess(targetSub.pathway_id, targetPathwayId)) {
-      const currentLabel =
-        targetSub.pathway_id === "us-residency" || targetSub.pathway_id === "usmle"
-          ? "U.S. Residency"
-          : targetSub.pathway_id === "uk-residency" || targetSub.pathway_id === "uk-plab"
-            ? "U.K. PLAB"
-            : targetSub.pathway_id === "australia-residency" || targetSub.pathway_id === "amc"
-              ? "Australian Medical"
-              : targetSub.pathway_id === "canada-residency" || targetSub.pathway_id === "carms"
-                ? "Canadian Medical (CaRMS)"
-                : targetSub.pathway_id;
-      const targetLabel =
-        targetPathwayId === "us-residency" || targetPathwayId === "usmle"
-          ? "U.S. Residency"
-          : targetPathwayId === "uk-residency" || targetPathwayId === "uk-plab"
-            ? "U.K. PLAB"
-            : targetPathwayId === "australia-residency" || targetPathwayId === "amc"
-              ? "Australian Medical"
-              : targetPathwayId === "canada-residency" || targetPathwayId === "carms"
-                ? "Canadian Medical (CaRMS)"
-                : "Medical";
-      return {
-        status: "pathway_mismatch",
-        subscription: targetSub,
-        errorMessage: `You currently have an active subscription for the ${currentLabel} Pathway. To access the ${targetLabel} Pathway, you can purchase single access for this pathway or unlock all pathways with the All-Access Pass.`,
-      };
-    }
-
-    // TARGET IS APPROVED: VERIFY DEVICE BINDING SECURITY
-    const siteSettings = await getSiteSettings();
-    const isDeviceBindingEnforced = siteSettings.enable_device_binding === "true";
-
-    const boundId = targetSub.bound_device_id;
-    const boundName = targetSub.last_device_name;
-
-    if (!isDeviceBindingEnforced) {
-      // Device binding is NOT enforced (toggle is OFF): Allow user in without lockout
-      try {
-        await supabase
-          .from("pathway_subscriptions")
-          .update({
-            last_device_name: currentDeviceName,
-            last_accessed_at: new Date().toISOString(),
-          })
-          .eq("id", targetSub.id);
-      } catch {
-        // ignore
-      }
-
-      return {
-        status: "approved",
-        subscription: targetSub,
-      };
-    }
-
-    if (!boundId) {
-      // First device to claim this approved subscription: bind device permanently
-      try {
-        await supabase
-          .from("pathway_subscriptions")
-          .update({
-            bound_device_id: currentDeviceId,
-            last_device_name: currentDeviceName,
-            last_accessed_at: new Date().toISOString(),
-          })
-          .eq("id", targetSub.id);
-      } catch (err) {
-        console.warn("Could not save device binding (columns might be missing):", err);
-      }
-
-      const updatedSub: PathwaySubscription = {
-        ...targetSub,
-        bound_device_id: currentDeviceId,
-        last_device_name: currentDeviceName,
-      };
-
-      return {
-        status: "approved",
-        subscription: updatedSub,
-      };
-    } else if (boundId === currentDeviceId) {
-      // Authorized matching device! Update last active timestamp
-      try {
-        await supabase
-          .from("pathway_subscriptions")
-          .update({
-            last_device_name: currentDeviceName,
-            last_accessed_at: new Date().toISOString(),
-          })
-          .eq("id", targetSub.id);
-      } catch {
-        // ignore
-      }
-
-      return {
-        status: "approved",
-        subscription: targetSub,
-      };
-    } else {
-      // DEVICE MISMATCH DETECTED!
-      // This subscription code is already in use by another person / device.
-      console.warn("Security Alert: Device mismatch on subscription", targetSub.reference_code);
+    if (res.status === "device_mismatch") {
       return {
         status: "device_mismatch",
-        subscription: targetSub,
-        boundDeviceName: boundName || "another device",
-        errorMessage: `Security Protection: This subscription is already registered to ${boundName || "another device"}. Sharing subscription access across multiple users or devices is strictly prohibited. If you recently replaced your device, please contact BMS administration on WhatsApp to reset your device binding.`,
+        boundDeviceName: res.bound_device_name || "another device",
+        errorMessage:
+          res.error_message ||
+          `Security Protection: This subscription is already registered to ${res.bound_device_name || "another device"}. If you recently replaced your device, please contact BMS support on WhatsApp.`,
       };
     }
+
+    if (res.status === "pathway_mismatch" && res.subscription) {
+      return {
+        status: "pathway_mismatch",
+        subscription: res.subscription,
+        errorMessage:
+          res.error_message ||
+          "Your active pass is for a different pathway. You can purchase single access for this pathway or unlock everything with the All-Access Pass.",
+      };
+    }
+
+    if (res.status === "pending") {
+      // Self-healing: if this pending row is a Paystack checkout, re-verify directly with Paystack
+      if (res.subscription?.payment_provider === "paystack") {
+        const refToVerify = res.subscription.paystack_reference || res.subscription.reference_code;
+        if (refToVerify) {
+          const paystackCheck = await verifyPaystackPayment(refToVerify);
+          if (paystackCheck.success && paystackCheck.subscription) {
+            return {
+              status: "approved",
+              subscription: paystackCheck.subscription,
+            };
+          }
+        }
+      }
+
+      return {
+        status: "pending",
+        subscription: res.subscription,
+        errorMessage:
+          "Your payment has not been confirmed yet. If you just paid on Paystack, click verify again in a few seconds.",
+      };
+    }
+
+    if (res.status === "rejected") {
+      return {
+        status: "rejected",
+        subscription: res.subscription,
+        errorMessage:
+          "This subscription was revoked or rejected. Please contact BMS support on WhatsApp.",
+      };
+    }
+
+    if (res.status === "approved" && res.subscription) {
+      return {
+        status: "approved",
+        subscription: res.subscription,
+      };
+    }
+
+    return {
+      status: "not_found",
+      errorMessage: "No active subscription found for this email, phone number, or reference code.",
+    };
   } catch (err) {
     console.error("Error verifying subscription:", err);
     return { status: "not_found", errorMessage: "Error checking subscription status." };
   }
+}
+
+export async function checkExistingSubscriptionByEmailOrPhone(
+  email: string,
+  phoneE164?: string,
+  targetPathwayId?: string,
+): Promise<{
+  status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
+  subscription?: PathwaySubscription | undefined;
+  boundDeviceName?: string | undefined;
+  errorMessage?: string | undefined;
+}> {
+  const emailCheck = await verifySubscriptionStatus(email, undefined, undefined, targetPathwayId);
+
+  if (emailCheck.status === "approved" || emailCheck.status === "device_mismatch") {
+    return emailCheck;
+  }
+
+  const cleanPhone = (phoneE164 || "").trim();
+  if (!cleanPhone) {
+    return emailCheck;
+  }
+
+  const phoneCheck = await verifySubscriptionStatus(
+    cleanPhone,
+    undefined,
+    undefined,
+    targetPathwayId,
+  );
+
+  if (phoneCheck.status === "approved" || phoneCheck.status === "device_mismatch") {
+    return phoneCheck;
+  }
+
+  if (phoneCheck.status === "pathway_mismatch" || phoneCheck.status === "pending") {
+    return phoneCheck;
+  }
+
+  if (emailCheck.status !== "not_found") {
+    return emailCheck;
+  }
+
+  return phoneCheck;
 }
 
 // ---------------------------------------------------------------------------
@@ -1771,6 +1942,7 @@ export interface SavedSubscriptionSession {
   email: string;
   reference_code: string;
   full_name: string;
+  phone_whatsapp?: string | undefined;
   status: string;
   verified_at: string;
   bound_device_id?: string | null | undefined;
@@ -1884,6 +2056,7 @@ export function saveSubscribedSession(sub: PathwaySubscription): void {
     email: sub.email,
     reference_code: sub.reference_code,
     full_name: sub.full_name,
+    phone_whatsapp: sub.phone_whatsapp || undefined,
     status: sub.status,
     verified_at: new Date().toISOString(),
     bound_device_id: sub.bound_device_id,
@@ -2001,8 +2174,8 @@ export function clearSubscriptionSession(targetPathwayId?: string): void {
 export async function validateActiveSubscription(targetPathwayId?: string): Promise<{
   isValid: boolean;
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
-  subscription?: PathwaySubscription;
-  reason?: string;
+  subscription?: PathwaySubscription | undefined;
+  reason?: string | undefined;
 }> {
   if (typeof window === "undefined") {
     return { isValid: false, status: "not_found", reason: "SSR context" };
@@ -2013,17 +2186,19 @@ export async function validateActiveSubscription(targetPathwayId?: string): Prom
     return { isValid: false, status: "not_found", reason: "No active subscription session" };
   }
 
-  const clientDeviceId = getOrCreateDeviceId();
-  const clientDeviceName = getDeviceFriendlyName();
+  const lookupQuery = (
+    session.email ||
+    session.phone_whatsapp ||
+    (session.reference_code && session.reference_code !== "PREVIOUS" ? session.reference_code : "")
+  ).trim();
 
-  if (!session.id && !session.reference_code && !session.email) {
+  if (!lookupQuery) {
     clearSubscriptionSession(targetPathwayId);
     return { isValid: false, status: "not_found", reason: "Invalid session record" };
   }
 
   try {
     if (!supabase) {
-      // Offline / database client unavailable: preserve active user session
       if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
         return {
           isValid: true,
@@ -2034,38 +2209,16 @@ export async function validateActiveSubscription(targetPathwayId?: string): Prom
       return { isValid: false, status: "not_found", reason: "Database client unavailable" };
     }
 
-    // Build query using email if available, otherwise by reference_code or id
-    let queryBuilder = supabase.from("pathway_subscriptions").select("*");
+    const { data, error } = await supabase.rpc("bms_verify_subscription", {
+      p_query: lookupQuery,
+      p_device_id: getOrCreateDeviceId(),
+      p_device_name: getDeviceFriendlyName(),
+      p_target_pathway_id: targetPathwayId || null,
+    });
 
-    if (session.email) {
-      queryBuilder = queryBuilder.ilike("email", session.email.trim());
-    } else if (session.reference_code && session.reference_code !== "PREVIOUS") {
-      queryBuilder = queryBuilder.eq("reference_code", session.reference_code.toUpperCase());
-    } else if (session.id) {
-      queryBuilder = queryBuilder.eq("id", session.id);
-    } else {
-      clearSubscriptionSession(targetPathwayId);
-      return { isValid: false, status: "not_found", reason: "No valid identifier to check" };
-    }
-
-    let { data, error } = await queryBuilder.order("created_at", { ascending: false });
-
-    // Fallback if querying by email yielded no rows: check by reference code
-    if ((!data || data.length === 0) && session.reference_code && session.reference_code !== "PREVIOUS") {
-      const { data: refData, error: refError } = await supabase
-        .from("pathway_subscriptions")
-        .select("*")
-        .eq("reference_code", session.reference_code.toUpperCase());
-      if (!refError && refData && refData.length > 0) {
-        data = refData;
-        error = null;
-      }
-    }
-
-    // TRANSIENT NETWORK ERROR HANDLING:
-    // When switching tabs or waking from sleep, do NOT lock out users or wipe localStorage
-    if (error) {
-      console.warn("Network issue during subscription revalidation:", error.message);
+    // Preserve active session on transient network error
+    if (error || !data) {
+      console.warn("Network issue during subscription revalidation:", error?.message);
       if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
         return {
           isValid: true,
@@ -2076,108 +2229,62 @@ export async function validateActiveSubscription(targetPathwayId?: string): Prom
       return { isValid: false, status: "not_found", reason: "Network error during subscription check" };
     }
 
-    if (!data || data.length === 0) {
+    const res = data as {
+      found?: boolean;
+      status?: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
+      subscription?: PathwaySubscription;
+      bound_device_name?: string;
+      error_message?: string;
+    };
+
+    if (!res.found || res.status === "not_found") {
       clearSubscriptionSession(targetPathwayId);
       return {
         isValid: false,
         status: "not_found",
-        reason: "Subscription record has been deleted or not found.",
+        reason: res.error_message || "Subscription record has been deleted or not found.",
       };
     }
 
-    const approvedSubs = (data as PathwaySubscription[]).filter((row) => row.status === "approved");
-
-    // Check if the exact subscription row from this session is in data
-    const exactSub = (data as PathwaySubscription[]).find(
-      (row) =>
-        (session.id && row.id === session.id) ||
-        (session.reference_code && row.reference_code === session.reference_code),
-    );
-
-    let currentSub: PathwaySubscription | undefined;
-    if (exactSub && exactSub.status === "approved" && hasPathwayAccess(exactSub.pathway_id, targetPathwayId)) {
-      currentSub = exactSub;
-    } else {
-      const matchingApproved = approvedSubs.find((row) => hasPathwayAccess(row.pathway_id, targetPathwayId));
-      currentSub =
-        matchingApproved ||
-        (exactSub?.status === "approved" ? exactSub : undefined) ||
-        approvedSubs[0] ||
-        (exactSub || data[0]);
-    }
-
-    if (!currentSub || currentSub.status !== "approved") {
-      const notApprovedSub = currentSub || data[0];
-      if (notApprovedSub?.status === "rejected") {
-        clearSubscriptionSession(targetPathwayId);
-      }
+    if (res.status === "device_mismatch") {
+      clearSubscriptionSession(targetPathwayId);
       return {
         isValid: false,
-        status: (notApprovedSub?.status as "pending" | "rejected") || "not_found",
-        subscription: notApprovedSub,
-        reason: `Subscription is marked as ${notApprovedSub?.status} by administrator.`,
+        status: "device_mismatch",
+        reason:
+          res.error_message ||
+          `This subscription is registered to another device (${res.bound_device_name || "another device"}).`,
       };
     }
 
-    // CHECK PATHWAY SPECIFIC AUTHORIZATION
-    if (targetPathwayId && !hasPathwayAccess(currentSub.pathway_id, targetPathwayId)) {
+    if (res.status === "pathway_mismatch") {
       return {
         isValid: false,
         status: "pathway_mismatch",
-        subscription: currentSub,
-        reason: `Your active subscription is for ${
-          currentSub.pathway_id === "us-residency" || currentSub.pathway_id === "usmle"
-            ? "U.S. Residency"
-            : currentSub.pathway_id === "uk-residency" || currentSub.pathway_id === "uk-plab"
-              ? "U.K. PLAB"
-              : currentSub.pathway_id === "australia-residency" || currentSub.pathway_id === "amc"
-                ? "Australian Medical"
-                : currentSub.pathway_id === "canada-residency" || currentSub.pathway_id === "carms"
-                  ? "Canadian Medical (CaRMS)"
-                  : currentSub.pathway_id
-        }. You can unlock this pathway individually or upgrade to the All-Access Pass.`,
+        subscription: res.subscription,
+        reason:
+          res.error_message ||
+          "Your active subscription is for a different pathway. Upgrade to the All-Access Pass or purchase this pathway.",
       };
     }
 
-    // CHECK DEVICE BINDING SECURITY
-    const siteSettings = await getSiteSettings();
-    const isDeviceBindingEnforced = siteSettings.enable_device_binding === "true";
-
-    if (isDeviceBindingEnforced) {
-      if (currentSub.bound_device_id && currentSub.bound_device_id !== clientDeviceId) {
+    if (res.status !== "approved" || !res.subscription) {
+      if (res.status === "rejected") {
         clearSubscriptionSession(targetPathwayId);
-        return {
-          isValid: false,
-          status: "device_mismatch",
-          subscription: currentSub,
-          reason: `Security Violation: This subscription is registered to another device (${currentSub.last_device_name || "another device"}). Account sharing is not permitted.`,
-        };
       }
-
-      // If not yet bound, bind it now
-      if (!currentSub.bound_device_id) {
-        try {
-          await supabase
-            .from("pathway_subscriptions")
-            .update({
-              bound_device_id: clientDeviceId,
-              last_device_name: clientDeviceName,
-              last_accessed_at: new Date().toISOString(),
-            })
-            .eq("id", currentSub.id);
-        } catch {
-          // ignore
-        }
-        currentSub.bound_device_id = clientDeviceId;
-        currentSub.last_device_name = clientDeviceName;
-      }
+      return {
+        isValid: false,
+        status: (res.status as "pending" | "rejected") || "not_found",
+        subscription: res.subscription,
+        reason: `Subscription is marked as ${res.status || "not approved"}.`,
+      };
     }
 
-    saveSubscribedSession(currentSub);
+    saveSubscribedSession(res.subscription);
     return {
       isValid: true,
       status: "approved",
-      subscription: currentSub,
+      subscription: res.subscription,
     };
   } catch (err) {
     console.warn("Exception validating subscription against Supabase:", err);
@@ -2194,23 +2301,25 @@ export async function validateActiveSubscription(targetPathwayId?: string): Prom
 
 
 // ---------------------------------------------------------------------------
-// 6. ADMIN OPERATIONS
+// 6. ADMIN OPERATIONS (All require verified admin passcode via RPC)
 // ---------------------------------------------------------------------------
 
-export async function getAllSubscriptions(): Promise<PathwaySubscription[]> {
+export async function getAllSubscriptions(adminPasscode?: string): Promise<PathwaySubscription[]> {
   try {
     if (!supabase) return [];
-    const { data, error } = await supabase
-      .from("pathway_subscriptions")
-      .select("*")
-      .order("created_at", { ascending: false });
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return [];
 
-    if (error) {
-      console.error("Error getting subscriptions:", error);
+    const { data, error } = await supabase.rpc("bms_admin_list_subscriptions", {
+      p_admin_passcode: passcode,
+    });
+
+    if (error || !data?.success) {
+      console.error("Error getting subscriptions:", error?.message || data?.error);
       return [];
     }
 
-    return (data || []) as PathwaySubscription[];
+    return (Array.isArray(data.data) ? data.data : []) as PathwaySubscription[];
   } catch (err) {
     console.error("Exception getting subscriptions:", err);
     return [];
@@ -2225,38 +2334,21 @@ export async function updateSubscriptionStatus(
 ): Promise<boolean> {
   try {
     if (!supabase) return false;
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return false;
 
-    if (adminPasscode) {
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "bms_admin_update_subscription",
-        {
-          p_admin_passcode: adminPasscode,
-          p_subscription_id: id,
-          p_status: status,
-          p_notes: notes ?? null,
-        },
-      );
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "bms_admin_update_subscription",
+      {
+        p_admin_passcode: passcode,
+        p_subscription_id: id,
+        p_status: status,
+        p_notes: notes ?? null,
+      },
+    );
 
-      if (!rpcError && rpcData?.success) {
-        return true;
-      }
-    }
-
-    const payload: Record<string, unknown> = {
-      status,
-      notes: notes ?? null,
-    };
-
-    if (status === "approved") {
-      payload["approved_at"] = new Date().toISOString();
-    } else {
-      payload["approved_at"] = null;
-    }
-
-    const { error } = await supabase.from("pathway_subscriptions").update(payload).eq("id", id);
-
-    if (error) {
-      console.error("Error updating status:", error);
+    if (rpcError || !rpcData?.success) {
+      console.error("Error updating status:", rpcError?.message || rpcData?.error);
       return false;
     }
 
@@ -2270,25 +2362,19 @@ export async function updateSubscriptionStatus(
 export async function deleteSubscription(id: string, adminPasscode?: string): Promise<boolean> {
   try {
     if (!supabase) return false;
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return false;
 
-    if (adminPasscode) {
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "bms_admin_delete_subscription",
-        {
-          p_admin_passcode: adminPasscode,
-          p_subscription_id: id,
-        },
-      );
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "bms_admin_delete_subscription",
+      {
+        p_admin_passcode: passcode,
+        p_subscription_id: id,
+      },
+    );
 
-      if (!rpcError && rpcData?.success) {
-        return true;
-      }
-    }
-
-    const { error } = await supabase.from("pathway_subscriptions").delete().eq("id", id);
-
-    if (error) {
-      console.error("Error deleting subscription:", error);
+    if (rpcError || !rpcData?.success) {
+      console.error("Error deleting subscription:", rpcError?.message || rpcData?.error);
       return false;
     }
 
@@ -2305,33 +2391,23 @@ export async function resetSubscriptionDevice(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     if (!supabase) return { success: false, error: "Database not connected" };
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return { success: false, error: "Admin session expired. Please sign in again." };
 
-    if (adminPasscode) {
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        "bms_admin_update_subscription",
-        {
-          p_admin_passcode: adminPasscode,
-          p_subscription_id: subId,
-          p_reset_device: true,
-        },
-      );
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "bms_admin_update_subscription",
+      {
+        p_admin_passcode: passcode,
+        p_subscription_id: subId,
+        p_reset_device: true,
+      },
+    );
 
-      if (!rpcError && rpcData?.success) {
-        return { success: true };
-      }
-    }
-
-    const { error } = await supabase
-      .from("pathway_subscriptions")
-      .update({
-        bound_device_id: null,
-        last_device_name: null,
-      })
-      .eq("id", subId);
-
-    if (error) {
-      console.error("Error resetting device:", error);
-      return { success: false, error: error.message };
+    if (rpcError || !rpcData?.success) {
+      return {
+        success: false,
+        error: rpcError?.message || rpcData?.error || "Failed to reset device",
+      };
     }
 
     return { success: true };
@@ -2341,31 +2417,83 @@ export async function resetSubscriptionDevice(
   }
 }
 
-export async function unbindAllSubscriptionDevices(): Promise<{
+export async function unbindAllSubscriptionDevices(adminPasscode?: string): Promise<{
   success: boolean;
   count?: number;
   error?: string;
 }> {
   try {
     if (!supabase) return { success: false, error: "Database not connected" };
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return { success: false, error: "Admin session expired. Please sign in again." };
 
-    const { data, error } = await supabase
-      .from("pathway_subscriptions")
-      .update({
-        bound_device_id: null,
-        last_device_name: null,
-      })
-      .not("bound_device_id", "is", null)
-      .select("id");
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "bms_admin_unbind_all_devices",
+      {
+        p_admin_passcode: passcode,
+      },
+    );
 
-    if (error) {
-      console.error("Error unbinding all devices:", error);
-      return { success: false, error: error.message };
+    if (rpcError || !rpcData?.success) {
+      return {
+        success: false,
+        error: rpcError?.message || rpcData?.error || "Failed to unbind devices",
+      };
     }
 
-    return { success: true, count: data?.length || 0 };
+    return { success: true, count: Number(rpcData.count || 0) };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Failed to unbind all devices";
+    return { success: false, error: msg };
+  }
+}
+
+export async function grantManualSubscription(
+  payload: {
+    phone: string;
+    pathwayId: string;
+    fullName?: string | undefined;
+    email?: string | undefined;
+    amountPaid?: string | undefined;
+    notes?: string | undefined;
+  },
+  adminPasscode?: string,
+): Promise<{
+  success: boolean;
+  subscription?: PathwaySubscription | undefined;
+  error?: string | undefined;
+}> {
+  try {
+    if (!supabase) return { success: false, error: "Database not connected" };
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return { success: false, error: "Admin session expired. Please sign in again." };
+
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "bms_admin_grant_subscription",
+      {
+        p_admin_passcode: passcode,
+        p_phone: payload.phone.trim(),
+        p_pathway_id: payload.pathwayId || "all-pathways",
+        p_full_name: payload.fullName?.trim() || null,
+        p_email: payload.email?.trim().toLowerCase() || null,
+        p_amount_paid: payload.amountPaid?.trim() || "Manual / Comped",
+        p_notes: payload.notes?.trim() || null,
+      },
+    );
+
+    if (rpcError || !rpcData?.success) {
+      return {
+        success: false,
+        error: rpcError?.message || rpcData?.error || "Failed to grant subscription access",
+      };
+    }
+
+    return {
+      success: true,
+      subscription: rpcData.subscription as PathwaySubscription,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Failed to grant subscription access";
     return { success: false, error: msg };
   }
 }

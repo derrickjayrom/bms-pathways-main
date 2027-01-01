@@ -1119,7 +1119,7 @@ export function UsResidencyPathwayPage() {
                   }}
                   className="bg-[#10B981] hover:bg-[#059669] text-white font-bold h-12 px-7 rounded-xl shadow-md text-sm sm:text-base cursor-pointer"
                 >
-                  Subscribe &amp; Pay on WhatsApp <ArrowRight className="ml-2 size-4" />
+                  Subscribe &amp; Pay with Paystack <ArrowRight className="ml-2 size-4" />
                 </Button>
                 <Button
                   size="lg"
@@ -1136,11 +1136,11 @@ export function UsResidencyPathwayPage() {
 
               <div className="mt-8 pt-6 border-t border-stone-200/70 max-w-lg mx-auto flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1 font-semibold text-stone-700">
-                  <CheckCheck size={14} className="text-[#10B981]" /> Instant Admin Verification
+                  <CheckCheck size={14} className="text-[#10B981]" /> Instant Automatic Unlock
                 </span>
                 <span>•</span>
                 <span className="flex items-center gap-1 font-semibold text-stone-700">
-                  <MessageSquare size={14} className="text-[#10B981]" /> Direct WhatsApp Support
+                  <CreditCard size={14} className="text-[#10B981]" /> Mobile Money &amp; Card
                 </span>
                 <span>•</span>
                 <span className="flex items-center gap-1 font-semibold text-stone-700">

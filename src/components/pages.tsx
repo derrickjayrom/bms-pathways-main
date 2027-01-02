@@ -17,6 +17,7 @@ import {
   HeartHandshake,
   Info,
   Instagram,
+  KeyRound,
   Linkedin,
   Loader2,
   Lock,
@@ -58,6 +59,7 @@ import { supabase } from "@/utils/supabase";
 import { toast } from "sonner";
 import {
   getAllUploadedResources,
+  getPathwayDisplayName,
   validateActiveSubscription,
   hasPathwayAccess,
   SUBSCRIPTION_UPDATED_EVENT,
@@ -1419,30 +1421,6 @@ function isInternationalResource(r: MedicalResource): boolean {
   );
 }
 
-function getPathwayDisplayName(pathwayId?: string): string {
-  switch ((pathwayId || "").toLowerCase().trim()) {
-    case "us-residency":
-    case "usmle":
-      return "U.S. Residency Pathway";
-    case "uk-residency":
-    case "uk-plab":
-      return "U.K. PLAB Pathway";
-    case "uk-postgraduate":
-    case "postgraduate":
-      return "UK Postgraduate Studies Pathway";
-    case "australia-residency":
-    case "amc":
-    case "australia":
-      return "Australian Medical Pathway";
-    case "canada-residency":
-    case "carms":
-    case "canada":
-      return "Canadian Medical Pathway (CaRMS)";
-    default:
-      return "All-Access Pass";
-  }
-}
-
 export function ResourcesPage() {
   const [uploaded, setUploaded] = useState<BmsResourceItem[]>([]);
   const [loadingResources, setLoadingResources] = useState(true);
@@ -1461,6 +1439,7 @@ export function ResourcesPage() {
   const [activeSession, setActiveSession] = useState<SavedSubscriptionSession | null>(null);
   const [subscriptionOpen, setSubscriptionOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"subscribe" | "verify">("subscribe");
+  const [restoreAny, setRestoreAny] = useState(false);
   const [selectedResourceMeta, setSelectedResourceMeta] = useState<{
     pathwayId: string;
     pathwayName: string;
@@ -1597,6 +1576,7 @@ export function ResourcesPage() {
           pathwayId: targetPathway,
           pathwayName: getPathwayDisplayName(targetPathway),
         });
+        setRestoreAny(false);
         setModalMode("subscribe");
         setSubscriptionOpen(true);
         return;
@@ -1631,6 +1611,7 @@ export function ResourcesPage() {
           pathwayId: targetPathway,
           pathwayName: getPathwayDisplayName(targetPathway),
         });
+        setRestoreAny(false);
         setModalMode("subscribe");
         setSubscriptionOpen(true);
         return;
@@ -1689,10 +1670,30 @@ export function ResourcesPage() {
             <p className="text-sm text-muted-foreground">
               {loadingResources ? "Loading resources..." : `${shown.length} resources`}
             </p>
-            {isSubscribed && (
+            {isSubscribed ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 <Check size={12} className="text-emerald-600" /> Member Access Active
               </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setRestoreAny(true);
+                  setSelectedResourceMeta({
+                    pathwayId: "all-pathways",
+                    pathwayName: "All-Access Pass",
+                  });
+                  setModalMode("verify");
+                  setSubscriptionOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-[#10B981] transition-colors cursor-pointer"
+              >
+                <KeyRound size={13} />
+                <span>
+                  Already paid?{" "}
+                  <span className="underline underline-offset-4">Restore access</span>
+                </span>
+              </button>
             )}
           </div>
 
@@ -1763,6 +1764,7 @@ export function ResourcesPage() {
                                 pathwayId: targetPathway,
                                 pathwayName: getPathwayDisplayName(targetPathway),
                               });
+                              setRestoreAny(false);
                               setModalMode("subscribe");
                               setSubscriptionOpen(true);
                             }}
@@ -1842,6 +1844,7 @@ export function ResourcesPage() {
         }}
         siteSettings={siteSettings}
         initialMode={modalMode}
+        restoreAnyPathway={restoreAny}
         pathwayId={selectedResourceMeta.pathwayId}
         pathwayName={selectedResourceMeta.pathwayName}
       />

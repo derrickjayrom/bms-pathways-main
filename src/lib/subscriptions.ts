@@ -87,6 +87,35 @@ export const ADMIN_SESSION_KEY = "bms_admin_session_auth";
 export const ADMIN_PASSCODE_SESSION_KEY = "bms_admin_session_passcode";
 export const SUBSCRIPTION_UPDATED_EVENT = "bms:subscription-updated";
 export const RESOURCES_UPDATED_EVENT = "bms:resources-updated";
+export const OPEN_RESTORE_ACCESS_EVENT = "bms:open-restore-access";
+
+export function getPathwayDisplayName(pathwayId?: string): string {
+  switch ((pathwayId || "").toLowerCase().trim()) {
+    case "us-residency":
+    case "usmle":
+      return "U.S. Residency Pathway";
+    case "uk-residency":
+    case "uk-plab":
+      return "U.K. PLAB Pathway";
+    case "uk-postgraduate":
+    case "postgraduate":
+      return "UK Postgraduate Studies Pathway";
+    case "australia-residency":
+    case "amc":
+    case "australia":
+      return "Australian Medical Pathway";
+    case "canada-residency":
+    case "carms":
+    case "canada":
+      return "Canadian Medical Pathway (CaRMS)";
+    default:
+      return "All-Access Pass";
+  }
+}
+
+export function isSyntheticPaystackEmail(email?: string | null): boolean {
+  return (email || "").trim().toLowerCase().endsWith("@pay.beyondmedicalschool.com");
+}
 
 export function notifyResourcesUpdated(): void {
   if (typeof window === "undefined") return;

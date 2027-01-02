@@ -8,18 +8,40 @@ import {
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Check, CheckCircle2, Copy } from "lucide-react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Footer, Header } from "@/components/site";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import {
-  verifyPaystackPayment,
-  saveSubscribedSession,
+  DEFAULT_SETTINGS,
+  getPathwayDisplayName,
+  getSiteSettings,
+  isSyntheticPaystackEmail,
   notifySubscriptionUpdated,
+  OPEN_RESTORE_ACCESS_EVENT,
+  saveSubscribedSession,
+  verifyPaystackPayment,
+  type BmsSiteSettings,
+  type PathwaySubscription,
 } from "@/lib/subscriptions";
+
+const LazySubscriptionModal = lazy(() =>
+  import("@/components/career-exploration").then((m) => ({
+    default: m.SubscriptionModal,
+  })),
+);
 
 function NotFoundComponent() {
   return (
@@ -131,6 +153,21 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 function PaystackCallbackListener() {
+  const [receiptSub, setReceiptSub] = useState<PathwaySubscription | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [siteSettings, setSiteSettings] = useState<BmsSiteSettings>(DEFAULT_SETTINGS);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpenRestore = () => {
+      getSiteSettings().then(setSiteSettings);
+      setRestoreOpen(true);
+    };
+    window.addEventListener(OPEN_RESTORE_ACCESS_EVENT, handleOpenRestore);
+    return () => window.removeEventListener(OPEN_RESTORE_ACCESS_EVENT, handleOpenRestore);
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -153,25 +190,15 @@ function PaystackCallbackListener() {
         if (res.success && res.subscription) {
           saveSubscribedSession(res.subscription);
           notifySubscriptionUpdated();
-          const isAll =
-            res.subscription.pathway_id === "all-pathways" ||
-            res.subscription.pathway_id === "all";
-          toast.success(
-            isAll
-              ? "Payment confirmed! All-Access Pass is now unlocked."
-              : "Payment confirmed! Your pathway access is now unlocked.",
-            {
-              id: toastId,
-              description: `Reference: ${res.subscription.reference_code}`,
-              duration: 7000,
-            },
-          );
+          toast.dismiss(toastId);
+          setCopiedRef(false);
+          setReceiptSub(res.subscription);
         } else {
           toast.error("Payment not confirmed yet", {
             id: toastId,
             description:
               res.error ||
-              "If you completed payment, click 'Already paid?' and enter your phone number or reference code.",
+              "If you completed payment, click 'Restore access' and enter your phone number, email, or reference code.",
             duration: 9000,
           });
         }
@@ -179,13 +206,166 @@ function PaystackCallbackListener() {
       .catch(() => {
         toast.error("Could not confirm payment right now", {
           id: toastId,
-          description: "Please click 'Already paid?' and enter your phone number or reference code.",
+          description:
+            "Please click 'Restore access' and enter your phone number, email, or reference code.",
           duration: 9000,
         });
       });
   }, []);
 
-  return null;
+  const handleCopyRef = async (refCode: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(refCode);
+      } else {
+        const input = document.createElement("textarea");
+        input.value = refCode;
+        input.style.position = "fixed";
+        input.style.opacity = "0";
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand("copy");
+        document.body.removeChild(input);
+      }
+      setCopiedRef(true);
+      toast.success("Reference code copied");
+      setTimeout(() => setCopiedRef(false), 2000);
+    } catch {
+      toast.error("Could not copy reference code");
+    }
+  };
+
+  const receiptPlanName = receiptSub ? getPathwayDisplayName(receiptSub.pathway_id) : "";
+  const receiptAmount = receiptSub
+    ? receiptSub.amount_paid ||
+      (receiptSub.amount_minor ? `GHS ${receiptSub.amount_minor / 100}` : "Confirmed")
+    : "";
+  const showReceiptEmail = Boolean(
+    receiptSub?.email && !isSyntheticPaystackEmail(receiptSub.email),
+  );
+
+  return (
+    <>
+      <Dialog
+        open={Boolean(receiptSub)}
+        onOpenChange={(open) => {
+          if (!open) setReceiptSub(null);
+        }}
+      >
+        <DialogContent className="max-w-[420px] p-6 rounded-xl border border-border bg-card shadow-lg">
+          {receiptSub && (
+            <div className="space-y-5">
+              <DialogHeader className="space-y-2 text-left">
+                <div className="flex size-10 items-center justify-center rounded-full border border-emerald-200/80 bg-emerald-50 text-[#10B981]">
+                  <CheckCircle2 className="size-5" />
+                </div>
+                <div className="space-y-1">
+                  <DialogTitle className="text-lg font-semibold tracking-tight text-foreground">
+                    Access Unlocked
+                  </DialogTitle>
+                  <DialogDescription className="text-sm text-muted-foreground">
+                    Your {receiptPlanName} payment is confirmed and active.
+                  </DialogDescription>
+                </div>
+              </DialogHeader>
+
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-muted-foreground">
+                    Access reference
+                  </div>
+                  <div className="font-mono text-sm font-bold tracking-wide text-foreground truncate">
+                    {receiptSub.reference_code}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleCopyRef(receiptSub.reference_code)}
+                  className="shrink-0 cursor-pointer"
+                >
+                  {copiedRef ? (
+                    <>
+                      <Check className="mr-1.5 size-3.5 text-[#10B981]" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="mr-1.5 size-3.5" />
+                      Copy
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              <div className="divide-y divide-border/70 border-y border-border/70 text-sm">
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <span className="text-muted-foreground">Plan</span>
+                  <span className="text-right font-medium text-foreground">{receiptPlanName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <span className="text-muted-foreground">Amount paid</span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {receiptAmount}
+                  </span>
+                </div>
+                {receiptSub.phone_whatsapp && (
+                  <div className="flex items-center justify-between gap-4 py-2.5">
+                    <span className="text-muted-foreground">Phone</span>
+                    <span className="font-medium text-foreground tabular-nums">
+                      {receiptSub.phone_whatsapp}
+                    </span>
+                  </div>
+                )}
+                {showReceiptEmail && (
+                  <div className="flex items-start justify-between gap-4 py-2.5">
+                    <span className="text-muted-foreground">Receipt email</span>
+                    <div className="text-right min-w-0">
+                      <div className="font-medium text-foreground truncate">
+                        {receiptSub.email}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Paystack receipt sent here
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Save your reference code or use your phone number anytime to restore access on
+                another device.
+              </p>
+
+              <Button
+                type="button"
+                onClick={() => setReceiptSub(null)}
+                className="h-11 w-full rounded-lg bg-[#10B981] text-sm font-semibold text-white shadow-none hover:bg-[#059669] cursor-pointer"
+              >
+                Continue to Guides
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {restoreOpen && (
+        <Suspense fallback={null}>
+          <LazySubscriptionModal
+            open={restoreOpen}
+            onOpenChange={setRestoreOpen}
+            onSuccess={() => setRestoreOpen(false)}
+            siteSettings={siteSettings}
+            initialMode="verify"
+            restoreAnyPathway={true}
+            pathwayId="all-pathways"
+            pathwayName="All-Access Pass"
+          />
+        </Suspense>
+      )}
+    </>
+  );
 }
 
 function RootComponent() {

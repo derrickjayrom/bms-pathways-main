@@ -1,10 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Menu, X, Linkedin, Instagram, Mail, Quote, Star, Loader2 } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import logoAsset from "@/assets/bms-logo.png.asset.json";
 import { testimonials } from "@/lib/bms-data";
+import {
+  getSavedSubscriptionSession,
+  OPEN_RESTORE_ACCESS_EVENT,
+  SUBSCRIPTION_UPDATED_EVENT,
+} from "@/lib/subscriptions";
 import { supabase } from "@/utils/supabase";
 import { toast } from "sonner";
 
@@ -32,6 +37,22 @@ export function Logo({ inverse = false }: { inverse?: boolean }) {
 
 export function Header() {
   const [open, setOpen] = useState(false);
+  const [hasSession, setHasSession] = useState(false);
+
+  useEffect(() => {
+    const syncSession = () => {
+      setHasSession(Boolean(getSavedSubscriptionSession()));
+    };
+    syncSession();
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSession);
+    return () => window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSession);
+  }, []);
+
+  const openRestoreAccess = () => {
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent(OPEN_RESTORE_ACCESS_EVENT));
+  };
+
   return (
     <header className="sticky top-0 z-50 border-b border-border/70 bg-background/95 backdrop-blur">
       <div className="flex h-18 w-full items-center justify-between px-5 sm:px-8 lg:px-10">
@@ -50,6 +71,15 @@ export function Header() {
                 </Link>
               ))}
             </nav>
+            {!hasSession && (
+              <button
+                type="button"
+                onClick={openRestoreAccess}
+                className="ml-1 rounded-md px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground cursor-pointer"
+              >
+                Restore access
+              </button>
+            )}
             <Button asChild variant="accent" size="sm" className="ml-2">
               <Link to="/join">
                 Join BMS <ArrowRight size={15} />
@@ -81,6 +111,15 @@ export function Header() {
                 {label}
               </Link>
             ))}
+            {!hasSession && (
+              <button
+                type="button"
+                onClick={openRestoreAccess}
+                className="rounded-md px-3 py-3 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground cursor-pointer"
+              >
+                Already paid? Restore access
+              </button>
+            )}
             <Button asChild variant="accent" className="mt-3">
               <Link to="/join" onClick={() => setOpen(false)}>
                 Join BMS

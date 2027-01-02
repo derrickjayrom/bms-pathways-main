@@ -60,7 +60,9 @@ import { supabase } from "@/utils/supabase";
 import {
   getSiteSettings,
   initializePaystackCheckout,
+  checkExistingSubscriptionByEmailOrPhone,
   verifySubscriptionStatus,
+  getPathwayDisplayName,
   parseAndValidateGhanaPhone,
   validateActiveSubscription,
   hasPathwayAccess,
@@ -2105,6 +2107,7 @@ export function SubscriptionModal({
   onSuccess,
   siteSettings,
   initialMode = "subscribe",
+  restoreAnyPathway = false,
   pathwayId = "us-residency",
   pathwayName = "U.S. Residency Pathway",
 }: {
@@ -2113,6 +2116,7 @@ export function SubscriptionModal({
   onSuccess: (sub?: PathwaySubscription) => void;
   siteSettings: BmsSiteSettings;
   initialMode?: "subscribe" | "verify";
+  restoreAnyPathway?: boolean | undefined;
   pathwayId?: string;
   pathwayName?: string;
 }) {
@@ -2120,6 +2124,8 @@ export function SubscriptionModal({
   const [selectedTier, setSelectedTier] = useState<"single" | "all">("all");
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Verification state
@@ -2132,6 +2138,7 @@ export function SubscriptionModal({
       setView(initialMode);
       setVerifyPendingSub(null);
       setPhoneError(null);
+      setEmailError(null);
       setSubmitting(false);
     }
   }, [open, initialMode]);
@@ -2145,7 +2152,7 @@ export function SubscriptionModal({
   const allAccessPrice = siteSettings.all_access_price || `GHS ${allAccessGhsValue}`;
   const activeAmountGhs = selectedTier === "all" ? allAccessGhsValue : singleGhsValue;
 
-  // Validate phone, silently unlock if already paid, otherwise redirect to Paystack
+  // Validate phone (and optional email), silently unlock if already paid, otherwise redirect to Paystack
   const handlePayWithPaystack = async (e: React.FormEvent) => {
     e.preventDefault();
     const validatedPhone = parseAndValidateGhanaPhone(phone);
@@ -2155,14 +2162,27 @@ export function SubscriptionModal({
     }
     setPhoneError(null);
 
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setEmailError("Please enter a valid email address or leave this blank.");
+      return;
+    }
+    setEmailError(null);
+
     setSubmitting(true);
     try {
-      const existing = await verifySubscriptionStatus(
-        validatedPhone.e164,
-        undefined,
-        undefined,
-        targetPathwayForTier,
-      );
+      const existing = cleanEmail
+        ? await checkExistingSubscriptionByEmailOrPhone(
+            cleanEmail,
+            validatedPhone.e164,
+            targetPathwayForTier,
+          )
+        : await verifySubscriptionStatus(
+            validatedPhone.e164,
+            undefined,
+            undefined,
+            targetPathwayForTier,
+          );
 
       if (existing.status === "approved" && existing.subscription) {
         saveSubscribedSession(existing.subscription);
@@ -2186,6 +2206,7 @@ export function SubscriptionModal({
       }
 
       const res = await initializePaystackCheckout({
+        email: cleanEmail || undefined,
         phoneWhatsApp: validatedPhone.e164,
         network: validatedPhone.network,
         pathwayId: targetPathwayForTier,
@@ -2227,19 +2248,28 @@ export function SubscriptionModal({
 
     setVerifying(true);
     try {
-      const res = await verifySubscriptionStatus(q, undefined, undefined, pathwayId);
+      const res = await verifySubscriptionStatus(
+        q,
+        undefined,
+        undefined,
+        restoreAnyPathway ? undefined : pathwayId,
+      );
 
       if (res.status === "approved" && res.subscription) {
         saveSubscribedSession(res.subscription);
         notifySubscriptionUpdated();
         const isAll =
           res.subscription.pathway_id === "all-pathways" || res.subscription.pathway_id === "all";
+        const unlockedName = restoreAnyPathway
+          ? getPathwayDisplayName(res.subscription.pathway_id)
+          : pathwayName;
         toast.success("Access verified! Content is now unlocked.", {
           description: isAll
             ? "All-Access Pass active: You have full access to all pathways (U.S., U.K., Australia & Canada)."
-            : `Welcome to the ${pathwayName} Roadmap & Complete Guide.`,
+            : `Welcome to the ${unlockedName} Roadmap & Complete Guide.`,
         });
         onSuccess(res.subscription);
+        onOpenChange(false);
       } else if (res.status === "pathway_mismatch") {
         toast.warning("Pathway Mismatch Notice", {
           description:
@@ -2394,6 +2424,33 @@ export function SubscriptionModal({
                   }`}
                 />
                 {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="sub-email" className="text-xs font-medium text-muted-foreground">
+                    Email
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground">
+                    Optional — for Paystack receipt
+                  </span>
+                </div>
+                <Input
+                  id="sub-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailError) setEmailError(null);
+                  }}
+                  aria-invalid={Boolean(emailError)}
+                  className={`h-11 rounded-lg text-sm ${
+                    emailError ? "border-destructive focus-visible:ring-destructive/30" : ""
+                  }`}
+                />
+                {emailError && <p className="text-xs text-destructive">{emailError}</p>}
               </div>
 
               <Button

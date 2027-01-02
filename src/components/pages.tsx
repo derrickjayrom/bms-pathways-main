@@ -59,14 +59,18 @@ import {
 import { supabase } from "@/utils/supabase";
 import { toast } from "sonner";
 import {
+  getAllSavedSubscriptionSessions,
   getAllUploadedResources,
   getPathwayDisplayName,
+  hasAnySavedPathwayAccess,
   readCachedResources,
   RESOURCES_QUERY_KEY,
   resourcesQueryOptions,
+  saveAllSubscribedSessions,
   SITE_SETTINGS_QUERY_KEY,
   siteSettingsQueryOptions,
   validateActiveSubscription,
+  validateAllSavedSubscriptions,
   hasPathwayAccess,
   SUBSCRIPTION_UPDATED_EVENT,
   RESOURCES_UPDATED_EVENT,
@@ -1449,8 +1453,8 @@ export function ResourcesPage() {
     filename: "",
     title: "",
   });
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [activeSession, setActiveSession] = useState<SavedSubscriptionSession | null>(null);
+  const [activeSessions, setActiveSessions] = useState<SavedSubscriptionSession[]>([]);
+  const isSubscribed = activeSessions.length > 0;
   const [subscriptionOpen, setSubscriptionOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"subscribe" | "verify">("subscribe");
   const [restoreAny, setRestoreAny] = useState(false);
@@ -1479,23 +1483,10 @@ export function ResourcesPage() {
     };
 
     const syncSub = () => {
-      validateActiveSubscription().then((result) => {
+      setActiveSessions(getAllSavedSubscriptionSessions());
+      validateAllSavedSubscriptions().then((sessions) => {
         if (!mounted) return;
-        setIsSubscribed(result.isValid);
-        if (result.subscription) {
-          setActiveSession({
-            id: result.subscription.id,
-            email: result.subscription.email,
-            reference_code: result.subscription.reference_code,
-            full_name: result.subscription.full_name,
-            status: result.subscription.status,
-            verified_at: new Date().toISOString(),
-            bound_device_id: result.subscription.bound_device_id,
-            pathway_id: result.subscription.pathway_id,
-          });
-        } else {
-          setActiveSession(null);
-        }
+        setActiveSessions(sessions);
       });
     };
 
@@ -1572,8 +1563,7 @@ export function ResourcesPage() {
 
   const hasAccessToResource = (r: MedicalResource): boolean => {
     if (!r.isGated) return true;
-    if (!isSubscribed) return false;
-    return hasPathwayAccess(activeSession?.pathway_id, r.pathwayId);
+    return hasAnySavedPathwayAccess(activeSessions, r.pathwayId);
   };
 
   const handleDownloadResource = async (r: MedicalResource) => {
@@ -1597,9 +1587,7 @@ export function ResourcesPage() {
       // Pre-flight live verification before opening viewer
       const check = await validateActiveSubscription(targetPathway);
       if (!check.isValid) {
-        if (check.status !== "pathway_mismatch") {
-          setIsSubscribed(false);
-        }
+        setActiveSessions(getAllSavedSubscriptionSessions());
         if (check.status === "device_mismatch") {
           toast.error("Access Blocked: Device Mismatch", {
             description:
@@ -1835,23 +1823,13 @@ export function ResourcesPage() {
         open={subscriptionOpen}
         onOpenChange={setSubscriptionOpen}
         onSuccess={(sub) => {
-          setIsSubscribed(true);
           if (sub) {
             saveSubscribedSession(sub);
-            setActiveSession({
-              id: sub.id,
-              email: sub.email,
-              reference_code: sub.reference_code,
-              full_name: sub.full_name,
-              status: sub.status,
-              verified_at: new Date().toISOString(),
-              bound_device_id: sub.bound_device_id,
-              pathway_id: sub.pathway_id,
-            });
           }
+          setActiveSessions(getAllSavedSubscriptionSessions());
           setSubscriptionOpen(false);
           toast.success("Payment verified! Access is now unlocked.", {
-            description: "You can now read all premium guides and resources online.",
+            description: "You can now read your unlocked guides and resources online.",
           });
         }}
         siteSettings={siteSettings}
@@ -1869,7 +1847,11 @@ export function ResourcesPage() {
         filename={viewerData.filename}
         title={viewerData.title}
         targetPathwayId={viewerData.pathwayId}
-        activeSession={activeSession}
+        activeSession={
+          activeSessions.find((s) => hasPathwayAccess(s.pathway_id, viewerData.pathwayId)) ??
+          activeSessions[0] ??
+          null
+        }
       />
     </>
   );

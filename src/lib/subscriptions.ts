@@ -1945,6 +1945,7 @@ export async function verifySubscriptionStatus(
 ): Promise<{
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
   subscription?: PathwaySubscription | undefined;
+  approvedSubscriptions?: PathwaySubscription[] | undefined;
   boundDeviceName?: string | undefined;
   errorMessage?: string | undefined;
 }> {
@@ -1977,6 +1978,7 @@ export async function verifySubscriptionStatus(
       found?: boolean;
       status?: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
       subscription?: PathwaySubscription;
+      approved_subscriptions?: PathwaySubscription[];
       bound_device_name?: string;
       error_message?: string;
     };
@@ -2045,6 +2047,9 @@ export async function verifySubscriptionStatus(
       return {
         status: "approved",
         subscription: res.subscription,
+        ...(Array.isArray(res.approved_subscriptions) && res.approved_subscriptions.length > 0
+          ? { approvedSubscriptions: res.approved_subscriptions }
+          : {}),
       };
     }
 
@@ -2065,6 +2070,7 @@ export async function checkExistingSubscriptionByEmailOrPhone(
 ): Promise<{
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
   subscription?: PathwaySubscription | undefined;
+  approvedSubscriptions?: PathwaySubscription[] | undefined;
   boundDeviceName?: string | undefined;
   errorMessage?: string | undefined;
 }> {
@@ -2262,6 +2268,63 @@ export function saveSubscribedSession(sub: PathwaySubscription): void {
   }
 }
 
+export function saveAllSubscribedSessions(subs: PathwaySubscription[]): void {
+  if (typeof window === "undefined") return;
+  for (const sub of subs) {
+    if (sub && sub.status === "approved") {
+      saveSubscribedSession(sub);
+    }
+  }
+}
+
+export function getAllSavedSubscriptionSessions(): SavedSubscriptionSession[] {
+  if (typeof window === "undefined") return [];
+  const byPathway = new Map<string, SavedSubscriptionSession>();
+
+  const register = (s: SavedSubscriptionSession | null | undefined) => {
+    if (!s || s.status !== "approved") return;
+    const key = (s.pathway_id || "").toLowerCase().trim() || "unknown";
+    if (!byPathway.has(key)) {
+      byPathway.set(key, s);
+    }
+  };
+
+  try {
+    const allAccessRaw = localStorage.getItem(ALL_ACCESS_STORAGE_KEY);
+    if (allAccessRaw) {
+      register(JSON.parse(allAccessRaw) as SavedSubscriptionSession);
+    }
+    const rawMulti = localStorage.getItem(MULTI_STORAGE_KEY);
+    if (rawMulti) {
+      const multi = JSON.parse(rawMulti) as Record<string, SavedSubscriptionSession>;
+      if (multi && typeof multi === "object") {
+        Object.values(multi).forEach(register);
+      }
+    }
+    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (stored) {
+      register(JSON.parse(stored) as SavedSubscriptionSession);
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return Array.from(byPathway.values()).sort((a, b) => {
+    const aAll = hasPathwayAccess(a.pathway_id, "all-pathways") || a.pathway_id === "all-pathways" ? 0 : 1;
+    const bAll = hasPathwayAccess(b.pathway_id, "all-pathways") || b.pathway_id === "all-pathways" ? 0 : 1;
+    return aAll - bAll;
+  });
+}
+
+export function hasAnySavedPathwayAccess(
+  sessions: SavedSubscriptionSession[],
+  targetPathwayId?: string,
+): boolean {
+  return sessions.some(
+    (s) => s.status === "approved" && hasPathwayAccess(s.pathway_id, targetPathwayId),
+  );
+}
+
 export function getSavedSubscriptionSession(
   targetPathwayId?: string,
 ): SavedSubscriptionSession | null {
@@ -2344,6 +2407,7 @@ export interface ActiveSubscriptionValidationResult {
   isValid: boolean;
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
   subscription?: PathwaySubscription | undefined;
+  approvedSubscriptions?: PathwaySubscription[] | undefined;
   reason?: string | undefined;
 }
 
@@ -2366,7 +2430,8 @@ export async function validateActiveSubscription(
     return { isValid: false, status: "not_found", reason: "SSR context" };
   }
 
-  const session = getSavedSubscriptionSession(targetPathwayId);
+  const exactSession = getSavedSubscriptionSession(targetPathwayId);
+  const session = exactSession ?? (targetPathwayId ? getSavedSubscriptionSession() : null);
   if (!session) {
     return { isValid: false, status: "not_found", reason: "No active subscription session" };
   }
@@ -2440,12 +2505,13 @@ export async function validateActiveSubscription(
           | "device_mismatch"
           | "pathway_mismatch";
         subscription?: PathwaySubscription;
+        approved_subscriptions?: PathwaySubscription[];
         bound_device_name?: string;
         error_message?: string;
       };
 
       if (!res.found || res.status === "not_found") {
-        clearSubscriptionSession(targetPathwayId);
+        clearSubscriptionSession(exactSession ? targetPathwayId : undefined);
         return {
           isValid: false,
           status: "not_found",
@@ -2487,11 +2553,17 @@ export async function validateActiveSubscription(
         };
       }
 
+      if (Array.isArray(res.approved_subscriptions) && res.approved_subscriptions.length > 0) {
+        saveAllSubscribedSessions(res.approved_subscriptions);
+      }
       saveSubscribedSession(res.subscription);
       const validResult: ActiveSubscriptionValidationResult = {
         isValid: true,
         status: "approved",
         subscription: res.subscription,
+        ...(Array.isArray(res.approved_subscriptions) && res.approved_subscriptions.length > 0
+          ? { approvedSubscriptions: res.approved_subscriptions }
+          : {}),
       };
       validationCache.set(cacheKey, {
         result: validResult,
@@ -2516,6 +2588,86 @@ export async function validateActiveSubscription(
   });
   validationInFlight.set(cacheKey, promise);
   return promise;
+}
+
+export async function validateAllSavedSubscriptions(): Promise<SavedSubscriptionSession[]> {
+  if (typeof window === "undefined") return [];
+
+  const saved = getAllSavedSubscriptionSessions();
+  if (saved.length === 0) return [];
+
+  // Deduplicate by unique identity so most users trigger only 1 RPC call
+  const primaryByIdentity = new Map<string, SavedSubscriptionSession>();
+  for (const s of saved) {
+    const identity = (
+      s.email ||
+      s.phone_whatsapp ||
+      (s.reference_code && s.reference_code !== "PREVIOUS" ? s.reference_code : "")
+    )
+      .toLowerCase()
+      .trim();
+    if (!identity) {
+      clearSubscriptionSession(s.pathway_id);
+      continue;
+    }
+    if (!primaryByIdentity.has(identity)) {
+      primaryByIdentity.set(identity, s);
+    }
+  }
+
+  const verifiedPathways = new Set<string>();
+  const checkedIdentities = Array.from(primaryByIdentity.entries());
+
+  for (let i = 0; i < checkedIdentities.length; i++) {
+    const entry = checkedIdentities[i];
+    if (!entry) continue;
+    const [identity, session] = entry;
+    if (i === 0) {
+      const res = await validateActiveSubscription();
+      if (res.isValid) {
+        const list =
+          res.approvedSubscriptions && res.approvedSubscriptions.length > 0
+            ? res.approvedSubscriptions
+            : res.subscription
+              ? [res.subscription]
+              : [];
+        list.forEach((sub) => verifiedPathways.add((sub.pathway_id || "").toLowerCase().trim()));
+      } else if (res.status === "not_found" || res.status === "rejected" || res.status === "device_mismatch") {
+        // Clear any sessions tied to this invalid identity
+        saved
+          .filter(
+            (s) =>
+              (s.email || s.phone_whatsapp || s.reference_code || "").toLowerCase().trim() ===
+              identity,
+          )
+          .forEach((s) => clearSubscriptionSession(s.pathway_id));
+      }
+    } else {
+      const res = await verifySubscriptionStatus(identity);
+      if (res.status === "approved" && res.subscription) {
+        const list =
+          res.approvedSubscriptions && res.approvedSubscriptions.length > 0
+            ? res.approvedSubscriptions
+            : [res.subscription];
+        saveAllSubscribedSessions(list);
+        list.forEach((sub) => verifiedPathways.add((sub.pathway_id || "").toLowerCase().trim()));
+      } else if (res.status === "not_found" || res.status === "rejected" || res.status === "device_mismatch") {
+        clearSubscriptionSession(session.pathway_id);
+      }
+    }
+  }
+
+  // Remove any stale locally cached pathway that is no longer approved on the server
+  if (verifiedPathways.size > 0) {
+    for (const s of getAllSavedSubscriptionSessions()) {
+      const key = (s.pathway_id || "").toLowerCase().trim();
+      if (key && !verifiedPathways.has(key)) {
+        clearSubscriptionSession(s.pathway_id);
+      }
+    }
+  }
+
+  return getAllSavedSubscriptionSessions();
 }
 
 export const resourcesQueryOptions = queryOptions({

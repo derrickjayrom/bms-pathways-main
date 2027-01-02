@@ -243,6 +243,9 @@ declare
   v_sub public.pathway_subscriptions%rowtype;
   v_binding_enabled boolean := false;
   v_binding_setting text;
+  v_sub_email text;
+  v_sub_phone text;
+  v_approved_list jsonb := '[]'::jsonb;
 begin
   v_clean := lower(btrim(coalesce(p_query, '')));
   v_target := lower(btrim(coalesce(p_target_pathway_id, '')));
@@ -404,6 +407,60 @@ begin
     returning * into v_sub;
   end if;
 
+  v_sub_email := lower(btrim(coalesce(v_sub.email, '')));
+  v_sub_phone := case
+    when v_sub.phone_whatsapp is not null and btrim(v_sub.phone_whatsapp) <> ''
+      then private.normalize_phone_digits(v_sub.phone_whatsapp)
+    else ''
+  end;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', s.id,
+        'created_at', s.created_at,
+        'reference_code', s.reference_code,
+        'full_name', s.full_name,
+        'email', s.email,
+        'phone_whatsapp', s.phone_whatsapp,
+        'pathway_id', s.pathway_id,
+        'status', s.status,
+        'amount_paid', s.amount_paid,
+        'amount_minor', s.amount_minor,
+        'currency', s.currency,
+        'payment_provider', s.payment_provider,
+        'paystack_reference', s.paystack_reference,
+        'payment_channel', s.payment_channel,
+        'paid_at', s.paid_at,
+        'approved_at', s.approved_at,
+        'bound_device_id', s.bound_device_id,
+        'last_device_name', s.last_device_name,
+        'last_accessed_at', s.last_accessed_at
+      )
+      order by s.created_at desc
+    ),
+    '[]'::jsonb
+  )
+  into v_approved_list
+  from public.pathway_subscriptions s
+  where s.status = 'approved'
+    and (
+      s.id = v_sub.id
+      or (v_sub_email <> '' and lower(btrim(coalesce(s.email, ''))) = v_sub_email)
+      or (
+        v_sub_phone <> ''
+        and s.phone_whatsapp is not null
+        and btrim(s.phone_whatsapp) <> ''
+        and private.normalize_phone_digits(s.phone_whatsapp) = v_sub_phone
+      )
+    )
+    and (
+      not v_binding_enabled
+      or s.bound_device_id is null
+      or p_device_id is null
+      or s.bound_device_id = p_device_id
+    );
+
   return jsonb_build_object(
     'found', true,
     'status', 'approved',
@@ -427,7 +484,8 @@ begin
       'bound_device_id', v_sub.bound_device_id,
       'last_device_name', v_sub.last_device_name,
       'last_accessed_at', v_sub.last_accessed_at
-    )
+    ),
+    'approved_subscriptions', v_approved_list
   );
 end;
 $$;

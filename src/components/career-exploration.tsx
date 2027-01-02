@@ -67,6 +67,7 @@ import {
   validateActiveSubscription,
   hasPathwayAccess,
   buildWhatsAppLink,
+  saveAllSubscribedSessions,
   saveSubscribedSession,
   getSavedSubscriptionSession,
   clearSubscriptionSession,
@@ -2185,6 +2186,9 @@ export function SubscriptionModal({
           );
 
       if (existing.status === "approved" && existing.subscription) {
+        if (existing.approvedSubscriptions && existing.approvedSubscriptions.length > 0) {
+          saveAllSubscribedSessions(existing.approvedSubscriptions);
+        }
         saveSubscribedSession(existing.subscription);
         notifySubscriptionUpdated();
         toast.success("Active subscription found! Access unlocked.", {
@@ -2256,6 +2260,10 @@ export function SubscriptionModal({
       );
 
       if (res.status === "approved" && res.subscription) {
+        const restoredList = res.approvedSubscriptions || [];
+        if (restoredList.length > 0) {
+          saveAllSubscribedSessions(restoredList);
+        }
         saveSubscribedSession(res.subscription);
         notifySubscriptionUpdated();
         const isAll =
@@ -2266,7 +2274,9 @@ export function SubscriptionModal({
         toast.success("Access verified! Content is now unlocked.", {
           description: isAll
             ? "All-Access Pass active: You have full access to all pathways (U.S., U.K., Australia & Canada)."
-            : `Welcome to the ${unlockedName} Roadmap & Complete Guide.`,
+            : restoreAnyPathway && restoredList.length > 1
+              ? `Restored ${restoredList.length} active pathway passes.`
+              : `Welcome to the ${unlockedName} Roadmap & Complete Guide.`,
         });
         onSuccess(res.subscription);
         onOpenChange(false);

@@ -15,8 +15,58 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { getSecureDownloadUrl, type SavedSubscriptionSession } from "@/lib/subscriptions";
+import {
+  ADMIN_SESSION_KEY,
+  extractStoragePath,
+  getSecureDownloadUrl,
+  SUBSCRIPTION_UPDATED_EVENT,
+  validateActiveSubscription,
+  type SavedSubscriptionSession,
+} from "@/lib/subscriptions";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+
+const MAX_CACHED_PDFS = 3;
+const pdfMemoryCache = new Map<string, ArrayBuffer>();
+
+function getCachedPdfBuffer(key: string): ArrayBuffer | null {
+  const existing = pdfMemoryCache.get(key);
+  if (!existing) return null;
+  pdfMemoryCache.delete(key);
+  pdfMemoryCache.set(key, existing);
+  return existing.slice(0);
+}
+
+function setCachedPdfBuffer(key: string, buffer: ArrayBuffer): void {
+  if (pdfMemoryCache.has(key)) {
+    pdfMemoryCache.delete(key);
+  } else if (pdfMemoryCache.size >= MAX_CACHED_PDFS) {
+    const oldestKey = pdfMemoryCache.keys().next().value;
+    if (oldestKey) pdfMemoryCache.delete(oldestKey);
+  }
+  pdfMemoryCache.set(key, buffer.slice(0));
+}
+
+let pdfjsLoaderPromise: Promise<typeof import("pdfjs-dist")> | null = null;
+
+function loadPdfJs(): Promise<typeof import("pdfjs-dist")> {
+  if (!pdfjsLoaderPromise) {
+    pdfjsLoaderPromise = Promise.all([
+      import("pdfjs-dist"),
+      import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+    ])
+      .then(([pdfjs, workerMod]) => {
+        if (!pdfjs.GlobalWorkerOptions.workerSrc) {
+          pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+        }
+        return pdfjs;
+      })
+      .catch((err) => {
+        pdfjsLoaderPromise = null;
+        throw err;
+      });
+  }
+  return pdfjsLoaderPromise;
+}
 
 interface ProtectedPdfViewerProps {
   isOpen: boolean;
@@ -163,6 +213,15 @@ export function ProtectedPdfViewer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, numPages, onClose]);
 
+  // Clear in-memory PDF cache whenever subscription state changes
+  useEffect(() => {
+    const handleSubUpdate = () => {
+      pdfMemoryCache.clear();
+    };
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubUpdate);
+    return () => window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubUpdate);
+  }, []);
+
   // Load PDF Document into memory via PDF.js
   useEffect(() => {
     if (!isOpen || !fileUrl) return;
@@ -177,31 +236,50 @@ export function ProtectedPdfViewer({
 
     const loadPdf = async () => {
       try {
-        // 1. Obtain authorized temporary Signed URL
-        const secureRes = await getSecureDownloadUrl(fileUrl, filename, targetPathwayId);
-        if (!secureRes.success || !secureRes.downloadUrl) {
-          throw new Error(secureRes.error || "Unable to retrieve authorized document stream.");
-        }
+        // Start loading PDF.js + locally bundled worker in parallel with auth/download
+        const pdfjsPromise = loadPdfJs();
+        const cacheKey = extractStoragePath(fileUrl, filename);
+        const cachedBuffer = getCachedPdfBuffer(cacheKey);
+        let arrayBuffer: ArrayBuffer;
 
-        if (!isMounted) return;
-        setLoadingStatus("Fetching document data...");
+        if (cachedBuffer) {
+          const isAdmin =
+            typeof sessionStorage !== "undefined" &&
+            sessionStorage.getItem(ADMIN_SESSION_KEY) === "authenticated";
+          if (!isAdmin && targetPathwayId) {
+            const check = await validateActiveSubscription(targetPathwayId);
+            if (!check.isValid) {
+              pdfMemoryCache.delete(cacheKey);
+              throw new Error(
+                check.reason || "Active verified subscription required to read this guide.",
+              );
+            }
+          }
+          arrayBuffer = cachedBuffer;
+        } else {
+          // 1. Obtain authorized temporary Signed URL
+          const secureRes = await getSecureDownloadUrl(fileUrl, filename, targetPathwayId);
+          if (!secureRes.success || !secureRes.downloadUrl) {
+            throw new Error(secureRes.error || "Unable to retrieve authorized document stream.");
+          }
 
-        // 2. Fetch the PDF binary as an ArrayBuffer in memory
-        const response = await fetch(secureRes.downloadUrl, { mode: "cors" });
-        if (!response.ok) {
-          throw new Error(`Failed to load document (HTTP ${response.status}).`);
+          if (!isMounted) return;
+          setLoadingStatus("Fetching document data...");
+
+          // 2. Fetch the PDF binary as an ArrayBuffer in memory
+          const response = await fetch(secureRes.downloadUrl, { mode: "cors" });
+          if (!response.ok) {
+            throw new Error(`Failed to load document (HTTP ${response.status}).`);
+          }
+          arrayBuffer = await response.arrayBuffer();
+          setCachedPdfBuffer(cacheKey, arrayBuffer);
         }
-        const arrayBuffer = await response.arrayBuffer();
 
         if (!isMounted) return;
         setLoadingStatus("Rendering high-definition slides...");
 
-        // 3. Dynamically import PDF.js on client side
-        const pdfjs = await import("pdfjs-dist");
-
-        if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-          pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
-        }
+        // 3. Await PDF.js (already loading in parallel)
+        const pdfjs = await pdfjsPromise;
 
         const loadingTask = pdfjs.getDocument({
           data: arrayBuffer,

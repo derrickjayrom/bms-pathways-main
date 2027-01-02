@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, type FormEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -60,6 +61,11 @@ import { toast } from "sonner";
 import {
   getAllUploadedResources,
   getPathwayDisplayName,
+  readCachedResources,
+  RESOURCES_QUERY_KEY,
+  resourcesQueryOptions,
+  SITE_SETTINGS_QUERY_KEY,
+  siteSettingsQueryOptions,
   validateActiveSubscription,
   hasPathwayAccess,
   SUBSCRIPTION_UPDATED_EVENT,
@@ -1422,8 +1428,16 @@ function isInternationalResource(r: MedicalResource): boolean {
 }
 
 export function ResourcesPage() {
-  const [uploaded, setUploaded] = useState<BmsResourceItem[]>([]);
-  const [loadingResources, setLoadingResources] = useState(true);
+  const queryClient = useQueryClient();
+  const [offlineFallbackResources, setOfflineFallbackResources] = useState<BmsResourceItem[]>([]);
+  const { data: queryResources, isLoading: queryLoadingResources } = useQuery(
+    resourcesQueryOptions,
+  );
+  const { data: querySettings } = useQuery(siteSettingsQueryOptions);
+  const uploaded =
+    queryResources && queryResources.length > 0 ? queryResources : offlineFallbackResources;
+  const loadingResources = queryLoadingResources && uploaded.length === 0;
+  const siteSettings = querySettings ?? DEFAULT_SETTINGS;
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerData, setViewerData] = useState<{
     url: string;
@@ -1447,24 +1461,22 @@ export function ResourcesPage() {
     pathwayId: "all-pathways",
     pathwayName: "All-Access Pass",
   });
-  const [siteSettings, setSiteSettings] = useState<BmsSiteSettings>(DEFAULT_SETTINGS);
+
+  useEffect(() => {
+    if (!queryResources || queryResources.length === 0) {
+      const cached = readCachedResources();
+      if (cached && cached.length > 0) {
+        setOfflineFallbackResources(cached);
+      }
+    }
+  }, [queryResources]);
 
   useEffect(() => {
     let mounted = true;
-    const loadResources = () => {
-      getAllUploadedResources()
-        .then((list) => {
-          if (mounted) setUploaded(list);
-        })
-        .finally(() => {
-          if (mounted) setLoadingResources(false);
-        });
+    const handleResourcesUpdated = () => {
+      queryClient.invalidateQueries({ queryKey: RESOURCES_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: SITE_SETTINGS_QUERY_KEY });
     };
-
-    loadResources();
-    getSiteSettings().then((s) => {
-      if (mounted) setSiteSettings(s);
-    });
 
     const syncSub = () => {
       validateActiveSubscription().then((result) => {
@@ -1491,14 +1503,14 @@ export function ResourcesPage() {
 
     window.addEventListener("storage", syncSub);
     window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSub);
-    window.addEventListener(RESOURCES_UPDATED_EVENT, loadResources);
+    window.addEventListener(RESOURCES_UPDATED_EVENT, handleResourcesUpdated);
     return () => {
       mounted = false;
       window.removeEventListener("storage", syncSub);
       window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, syncSub);
-      window.removeEventListener(RESOURCES_UPDATED_EVENT, loadResources);
+      window.removeEventListener(RESOURCES_UPDATED_EVENT, handleResourcesUpdated);
     };
-  }, []);
+  }, [queryClient]);
 
   const mergedResources = useMemo<MedicalResource[]>(() => {
     if (uploaded.length === 0) {

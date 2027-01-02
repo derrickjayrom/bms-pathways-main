@@ -1,5 +1,13 @@
+import { queryOptions } from "@tanstack/react-query";
 import paystackMigrationSql from "../../supabase/migrations/20261226000000_paystack_and_rls_hardening.sql?raw";
 import { supabase } from "@/utils/supabase";
+
+const RESOURCES_CACHE_KEY = "bms_cached_resources_v1";
+const SETTINGS_CACHE_KEY = "bms_cached_settings_v1";
+const METADATA_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export const RESOURCES_QUERY_KEY = ["bms", "resources"] as const;
+export const SITE_SETTINGS_QUERY_KEY = ["bms", "site-settings"] as const;
 
 export interface PathwaySubscription {
   id: string;
@@ -117,8 +125,98 @@ export function isSyntheticPaystackEmail(email?: string | null): boolean {
   return (email || "").trim().toLowerCase().endsWith("@pay.beyondmedicalschool.com");
 }
 
+export function readCachedResources(): BmsResourceItem[] | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem(RESOURCES_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: unknown };
+    if (
+      typeof parsed?.savedAt !== "number" ||
+      !Array.isArray(parsed.data) ||
+      Date.now() - parsed.savedAt >= METADATA_CACHE_MAX_AGE_MS
+    ) {
+      return undefined;
+    }
+    return parsed.data as BmsResourceItem[];
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeCachedResources(items: BmsResourceItem[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      RESOURCES_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), data: items }),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearCachedResources(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(RESOURCES_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function readCachedSiteSettings(): BmsSiteSettings | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: Partial<BmsSiteSettings> };
+    if (
+      typeof parsed?.savedAt !== "number" ||
+      !parsed.data ||
+      typeof parsed.data !== "object" ||
+      Date.now() - parsed.savedAt >= METADATA_CACHE_MAX_AGE_MS
+    ) {
+      return undefined;
+    }
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed.data,
+      admin_passcode: "",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeCachedSiteSettings(settings: BmsSiteSettings): void {
+  if (typeof window === "undefined") return;
+  try {
+    const safeSettings: BmsSiteSettings = {
+      ...settings,
+      admin_passcode: "",
+    };
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), data: safeSettings }),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearCachedSiteSettings(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(SETTINGS_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function notifyResourcesUpdated(): void {
   if (typeof window === "undefined") return;
+  clearCachedResources();
   window.dispatchEvent(new CustomEvent(RESOURCES_UPDATED_EVENT));
 }
 
@@ -138,6 +236,7 @@ export function setStoredAdminPasscode(passcode: string): void {
 
 export function notifySubscriptionUpdated(): void {
   if (typeof window === "undefined") return;
+  invalidateSubscriptionValidationCache();
   window.dispatchEvent(new CustomEvent(SUBSCRIPTION_UPDATED_EVENT));
 }
 
@@ -453,6 +552,10 @@ export async function getSiteSettings(): Promise<BmsSiteSettings> {
     if (settings.guide_pdf_url && settings.guide_pdf_url.includes("supabase.com/dashboard")) {
       settings.guide_pdf_url = DEFAULT_SETTINGS.guide_pdf_url;
     }
+
+    if (data && data.length > 0) {
+      writeCachedSiteSettings(settings);
+    }
   } catch (err) {
     console.warn("Error fetching bms_settings:", err);
   }
@@ -488,6 +591,7 @@ export async function updateSiteSetting(
       return { success: false, error: data.error || "Invalid admin passcode" };
     }
 
+    clearCachedSiteSettings();
     return { success: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Error saving setting";
@@ -879,6 +983,7 @@ export async function getAllUploadedResources(): Promise<BmsResourceItem[]> {
         }
         return normalizeResourceCategory({ ...item, file_url: safeUrl });
       });
+      writeCachedResources(sanitizedTable);
       return sanitizedTable;
     }
 
@@ -2210,6 +2315,7 @@ export function getSavedSubscriptionSession(
 
 export function clearSubscriptionSession(targetPathwayId?: string): void {
   if (typeof window === "undefined") return;
+  invalidateSubscriptionValidationCache();
   if (!targetPathwayId) {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     localStorage.removeItem("bms_usmle_subscribed");
@@ -2234,12 +2340,28 @@ export function clearSubscriptionSession(targetPathwayId?: string): void {
   }
 }
 
-export async function validateActiveSubscription(targetPathwayId?: string): Promise<{
+export interface ActiveSubscriptionValidationResult {
   isValid: boolean;
   status: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
   subscription?: PathwaySubscription | undefined;
   reason?: string | undefined;
-}> {
+}
+
+const VALIDATION_DEDUPE_TTL_MS = 15_000;
+const validationCache = new Map<
+  string,
+  { result: ActiveSubscriptionValidationResult; expiresAt: number }
+>();
+const validationInFlight = new Map<string, Promise<ActiveSubscriptionValidationResult>>();
+
+export function invalidateSubscriptionValidationCache(): void {
+  validationCache.clear();
+  validationInFlight.clear();
+}
+
+export async function validateActiveSubscription(
+  targetPathwayId?: string,
+): Promise<ActiveSubscriptionValidationResult> {
   if (typeof window === "undefined") {
     return { isValid: false, status: "not_found", reason: "SSR context" };
   }
@@ -2260,107 +2382,155 @@ export async function validateActiveSubscription(targetPathwayId?: string): Prom
     return { isValid: false, status: "not_found", reason: "Invalid session record" };
   }
 
-  try {
-    if (!supabase) {
-      if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
+  const cacheKey = `${lookupQuery.toLowerCase()}::${(targetPathwayId || "__any__").toLowerCase().trim()}`;
+  const cached = validationCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.result;
+  }
+
+  const inFlight = validationInFlight.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const runValidation = async (): Promise<ActiveSubscriptionValidationResult> => {
+    try {
+      if (!supabase) {
+        if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
+          return {
+            isValid: true,
+            status: "approved",
+            subscription: session as unknown as PathwaySubscription,
+          };
+        }
+        return { isValid: false, status: "not_found", reason: "Database client unavailable" };
+      }
+
+      const { data, error } = await supabase.rpc("bms_verify_subscription", {
+        p_query: lookupQuery,
+        p_device_id: getOrCreateDeviceId(),
+        p_device_name: getDeviceFriendlyName(),
+        p_target_pathway_id: targetPathwayId || null,
+      });
+
+      // Preserve active session on transient network error
+      if (error || !data) {
+        console.warn("Network issue during subscription revalidation:", error?.message);
+        if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
+          return {
+            isValid: true,
+            status: "approved",
+            subscription: session as unknown as PathwaySubscription,
+          };
+        }
         return {
-          isValid: true,
-          status: "approved",
-          subscription: session as unknown as PathwaySubscription,
+          isValid: false,
+          status: "not_found",
+          reason: "Network error during subscription check",
         };
       }
-      return { isValid: false, status: "not_found", reason: "Database client unavailable" };
-    }
 
-    const { data, error } = await supabase.rpc("bms_verify_subscription", {
-      p_query: lookupQuery,
-      p_device_id: getOrCreateDeviceId(),
-      p_device_name: getDeviceFriendlyName(),
-      p_target_pathway_id: targetPathwayId || null,
-    });
-
-    // Preserve active session on transient network error
-    if (error || !data) {
-      console.warn("Network issue during subscription revalidation:", error?.message);
-      if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
-        return {
-          isValid: true,
-          status: "approved",
-          subscription: session as unknown as PathwaySubscription,
-        };
-      }
-      return { isValid: false, status: "not_found", reason: "Network error during subscription check" };
-    }
-
-    const res = data as {
-      found?: boolean;
-      status?: "approved" | "pending" | "rejected" | "not_found" | "device_mismatch" | "pathway_mismatch";
-      subscription?: PathwaySubscription;
-      bound_device_name?: string;
-      error_message?: string;
-    };
-
-    if (!res.found || res.status === "not_found") {
-      clearSubscriptionSession(targetPathwayId);
-      return {
-        isValid: false,
-        status: "not_found",
-        reason: res.error_message || "Subscription record has been deleted or not found.",
+      const res = data as {
+        found?: boolean;
+        status?:
+          | "approved"
+          | "pending"
+          | "rejected"
+          | "not_found"
+          | "device_mismatch"
+          | "pathway_mismatch";
+        subscription?: PathwaySubscription;
+        bound_device_name?: string;
+        error_message?: string;
       };
-    }
 
-    if (res.status === "device_mismatch") {
-      clearSubscriptionSession(targetPathwayId);
-      return {
-        isValid: false,
-        status: "device_mismatch",
-        reason:
-          res.error_message ||
-          `This subscription is registered to another device (${res.bound_device_name || "another device"}).`,
-      };
-    }
-
-    if (res.status === "pathway_mismatch") {
-      return {
-        isValid: false,
-        status: "pathway_mismatch",
-        subscription: res.subscription,
-        reason:
-          res.error_message ||
-          "Your active subscription is for a different pathway. Upgrade to the All-Access Pass or purchase this pathway.",
-      };
-    }
-
-    if (res.status !== "approved" || !res.subscription) {
-      if (res.status === "rejected") {
+      if (!res.found || res.status === "not_found") {
         clearSubscriptionSession(targetPathwayId);
+        return {
+          isValid: false,
+          status: "not_found",
+          reason: res.error_message || "Subscription record has been deleted or not found.",
+        };
       }
-      return {
-        isValid: false,
-        status: (res.status as "pending" | "rejected") || "not_found",
-        subscription: res.subscription,
-        reason: `Subscription is marked as ${res.status || "not approved"}.`,
-      };
-    }
 
-    saveSubscribedSession(res.subscription);
-    return {
-      isValid: true,
-      status: "approved",
-      subscription: res.subscription,
-    };
-  } catch (err) {
-    console.warn("Exception validating subscription against Supabase:", err);
-    if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
-      return {
+      if (res.status === "device_mismatch") {
+        clearSubscriptionSession(targetPathwayId);
+        return {
+          isValid: false,
+          status: "device_mismatch",
+          reason:
+            res.error_message ||
+            `This subscription is registered to another device (${res.bound_device_name || "another device"}).`,
+        };
+      }
+
+      if (res.status === "pathway_mismatch") {
+        return {
+          isValid: false,
+          status: "pathway_mismatch",
+          subscription: res.subscription,
+          reason:
+            res.error_message ||
+            "Your active subscription is for a different pathway. Upgrade to the All-Access Pass or purchase this pathway.",
+        };
+      }
+
+      if (res.status !== "approved" || !res.subscription) {
+        if (res.status === "rejected") {
+          clearSubscriptionSession(targetPathwayId);
+        }
+        return {
+          isValid: false,
+          status: (res.status as "pending" | "rejected") || "not_found",
+          subscription: res.subscription,
+          reason: `Subscription is marked as ${res.status || "not approved"}.`,
+        };
+      }
+
+      saveSubscribedSession(res.subscription);
+      const validResult: ActiveSubscriptionValidationResult = {
         isValid: true,
         status: "approved",
-        subscription: session as unknown as PathwaySubscription,
+        subscription: res.subscription,
       };
+      validationCache.set(cacheKey, {
+        result: validResult,
+        expiresAt: Date.now() + VALIDATION_DEDUPE_TTL_MS,
+      });
+      return validResult;
+    } catch (err) {
+      console.warn("Exception validating subscription against Supabase:", err);
+      if (session.status === "approved" && hasPathwayAccess(session.pathway_id, targetPathwayId)) {
+        return {
+          isValid: true,
+          status: "approved",
+          subscription: session as unknown as PathwaySubscription,
+        };
+      }
+      return { isValid: false, status: "not_found", reason: "Validation error" };
     }
-    return { isValid: false, status: "not_found", reason: "Validation error" };
-  }
+  };
+
+  const promise = runValidation().finally(() => {
+    validationInFlight.delete(cacheKey);
+  });
+  validationInFlight.set(cacheKey, promise);
+  return promise;
 }
+
+export const resourcesQueryOptions = queryOptions({
+  queryKey: RESOURCES_QUERY_KEY,
+  queryFn: getAllUploadedResources,
+  staleTime: 5 * 60 * 1000,
+  gcTime: 30 * 60 * 1000,
+});
+
+export const siteSettingsQueryOptions = queryOptions({
+  queryKey: SITE_SETTINGS_QUERY_KEY,
+  queryFn: getSiteSettings,
+  staleTime: 5 * 60 * 1000,
+  gcTime: 30 * 60 * 1000,
+});
 
 
 // ---------------------------------------------------------------------------

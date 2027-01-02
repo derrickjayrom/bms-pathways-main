@@ -1,10 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ResourcesPage } from "@/components/pages";
+import { resourcesQueryOptions, siteSettingsQueryOptions } from "@/lib/subscriptions";
 
 export const Route = createFileRoute("/resources")({
   validateSearch: (search: Record<string, unknown>): { category?: string | undefined } => {
     const raw = search["category"];
     return typeof raw === "string" && raw.trim() ? { category: raw.trim() } : {};
+  },
+  loader: async ({ context }) => {
+    await Promise.allSettled([
+      context.queryClient.ensureQueryData(resourcesQueryOptions),
+      context.queryClient.ensureQueryData(siteSettingsQueryOptions),
+    ]);
   },
   head: () => ({
     meta: [

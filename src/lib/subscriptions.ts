@@ -2882,3 +2882,159 @@ export async function grantManualSubscription(
     return { success: false, error: msg };
   }
 }
+
+// ---------------------------------------------------------------------------
+// 7. ADMIN RESOURCE EDIT & LEADS HELPERS
+// ---------------------------------------------------------------------------
+
+export interface NewsletterLead {
+  id: string;
+  created_at: string;
+  email: string;
+}
+
+export interface ContactMessageLead {
+  id: string;
+  created_at: string;
+  full_name: string;
+  email: string;
+  inquiry_type: string;
+  message: string;
+}
+
+export interface JoinSubmissionLead {
+  id: string;
+  created_at: string;
+  role_type: string;
+  full_name: string;
+  email: string;
+  organization: string;
+  level_or_expertise: string;
+  location: string;
+  primary_interest: string;
+  achieve_goals: string;
+  agreed_to_contact?: boolean | null | undefined;
+}
+
+export interface SiteFeedbackLead {
+  id: string;
+  created_at: string;
+  rating: number;
+  feedback: string;
+  name: string;
+  email: string;
+}
+
+export type AdminLeadTable =
+  | "newsletter_subscribers"
+  | "contact_messages"
+  | "join_submissions"
+  | "site_feedback";
+
+export interface AdminLeadsBundle {
+  newsletter: NewsletterLead[];
+  contacts: ContactMessageLead[];
+  joins: JoinSubmissionLead[];
+  feedback: SiteFeedbackLead[];
+}
+
+export async function updateUploadedResource(
+  item: BmsResourceItem,
+): Promise<{ success: boolean; item?: BmsResourceItem; error?: string }> {
+  try {
+    if (!supabase) return { success: false, error: "Database not connected" };
+
+    const adminPasscode = getStoredAdminPasscode();
+    if (!adminPasscode) {
+      return { success: false, error: "Admin session expired. Please sign in again." };
+    }
+
+    const { data: rpcData, error: rpcErr } = await supabase.rpc("bms_admin_upsert_resource", {
+      p_admin_passcode: adminPasscode,
+      p_resource: item,
+    });
+
+    if (rpcErr || (rpcData && rpcData.success === false)) {
+      return {
+        success: false,
+        error: rpcErr?.message || rpcData?.error || "Failed to update resource.",
+      };
+    }
+
+    const existing = await getAllUploadedResources();
+    const hasMatch = existing.some((r) => r.id === item.id);
+    const updatedList = hasMatch
+      ? existing.map((r) => (r.id === item.id ? item : r))
+      : [item, ...existing];
+
+    await updateSiteSetting("bms_uploaded_resources", JSON.stringify(updatedList));
+    notifyResourcesUpdated();
+
+    return { success: true, item };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Failed to update resource";
+    return { success: false, error: msg };
+  }
+}
+
+export async function getAllAdminLeads(adminPasscode?: string): Promise<AdminLeadsBundle> {
+  const empty: AdminLeadsBundle = {
+    newsletter: [],
+    contacts: [],
+    joins: [],
+    feedback: [],
+  };
+
+  try {
+    if (!supabase) return empty;
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return empty;
+
+    const { data, error } = await supabase.rpc("bms_admin_list_leads", {
+      p_admin_passcode: passcode,
+    });
+
+    if (error || !data?.success) {
+      console.error("Error getting leads:", error?.message || data?.error);
+      return empty;
+    }
+
+    return {
+      newsletter: (Array.isArray(data.newsletter) ? data.newsletter : []) as NewsletterLead[],
+      contacts: (Array.isArray(data.contacts) ? data.contacts : []) as ContactMessageLead[],
+      joins: (Array.isArray(data.joins) ? data.joins : []) as JoinSubmissionLead[],
+      feedback: (Array.isArray(data.feedback) ? data.feedback : []) as SiteFeedbackLead[],
+    };
+  } catch (err) {
+    console.error("Exception fetching leads:", err);
+    return empty;
+  }
+}
+
+export async function deleteAdminLead(
+  table: AdminLeadTable,
+  id: string,
+  adminPasscode?: string,
+): Promise<boolean> {
+  try {
+    if (!supabase) return false;
+    const passcode = (adminPasscode || getStoredAdminPasscode()).trim();
+    if (!passcode) return false;
+
+    const { data, error } = await supabase.rpc("bms_admin_delete_lead", {
+      p_admin_passcode: passcode,
+      p_table: table,
+      p_id: id,
+    });
+
+    if (error || !data?.success) {
+      console.error("Error deleting lead:", error?.message || data?.error);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error("Exception deleting lead:", err);
+    return false;
+  }
+}

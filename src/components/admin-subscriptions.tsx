@@ -14,6 +14,8 @@ import {
   Download,
   Sun,
   Moon,
+  Pencil,
+  Mail,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -36,8 +38,11 @@ import {
   uploadAnyResourceFile,
   getAllUploadedResources,
   saveUploadedResource,
+  updateUploadedResource,
   deleteUploadedResource,
   setPrimaryResource,
+  getAllAdminLeads,
+  deleteAdminLead,
   triggerFileDownload,
   verifyAdminPasscode,
   verifyPaystackPayment,
@@ -48,6 +53,8 @@ import {
   type PathwaySubscription,
   type BmsSiteSettings,
   type BmsResourceItem,
+  type AdminLeadsBundle,
+  type AdminLeadTable,
   DEFAULT_SETTINGS,
 } from "@/lib/subscriptions";
 import { Button } from "@/components/ui/button";
@@ -101,9 +108,42 @@ function formatPathwayLabel(pathwayId?: string | null): string {
   const id = (pathwayId || "").toLowerCase().trim();
   if (id === "all-pathways" || id === "all") return "All-Access";
   if (id === "uk-residency" || id === "uk-plab") return "U.K. PLAB";
+  if (id === "uk-postgraduate" || id === "postgraduate") return "UK Postgraduate";
   if (id === "australia-residency" || id === "amc" || id === "australia") return "Australia AMC";
   if (id === "canada-residency" || id === "carms" || id === "canada") return "Canada CaRMS";
   return "U.S. Residency";
+}
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  let str = String(value);
+  // Neutralize spreadsheet formula injection while keeping valid phone numbers (+233...) and plain numbers intact
+  const isPhone = /^\+[0-9\s()-]{6,}$/.test(str.trim());
+  const isPlainNumber = /^-?[0-9]+(\.[0-9]+)?$/.test(str.trim());
+  if (!isPhone && !isPlainNumber && /^[=@|%+\-]|^[\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadCsvFile(filename: string, headers: string[], rows: unknown[][]): void {
+  const lines = [
+    headers.map(escapeCsvCell).join(","),
+    ...rows.map((row) => row.map(escapeCsvCell).join(",")),
+  ];
+  const csvContent = `\uFEFF${lines.join("\r\n")}`;
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function AdminSubscriptionsDashboard() {
@@ -142,10 +182,20 @@ export function AdminSubscriptionsDashboard() {
 
   const toggleTheme = () => setTheme((prev) => (prev === "dark" ? "light" : "dark"));
 
-  const [activeTab, setActiveTab] = useState<"subscriptions" | "resources" | "settings">(
+  const [activeTab, setActiveTab] = useState<"subscriptions" | "resources" | "leads" | "settings">(
     "subscriptions",
   );
   const [subscriptions, setSubscriptions] = useState<PathwaySubscription[]>([]);
+  const [leads, setLeads] = useState<AdminLeadsBundle>({
+    newsletter: [],
+    contacts: [],
+    joins: [],
+    feedback: [],
+  });
+  const [leadsSubTab, setLeadsSubTab] = useState<"contacts" | "joins" | "newsletter" | "feedback">(
+    "contacts",
+  );
+  const [leadsSearch, setLeadsSearch] = useState("");
   const [settings, setSettings] = useState<BmsSiteSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -168,6 +218,16 @@ export function AdminSubscriptionsDashboard() {
   const [selectedResourceFile, setSelectedResourceFile] = useState<File | null>(null);
   const [uploadingResource, setUploadingResource] = useState<boolean>(false);
   const [uploadModalOpen, setUploadModalOpen] = useState<boolean>(false);
+  const [editingResource, setEditingResource] = useState<BmsResourceItem | null>(null);
+  const [savingResourceEdit, setSavingResourceEdit] = useState<boolean>(false);
+  const [editResourceForm, setEditResourceForm] = useState({
+    title: "",
+    category: "U.K. PLAB",
+    resource_type: "Complete Guide",
+    pathway_id: "uk-residency",
+    description: "",
+    is_gated: true,
+  });
   const [newResourceForm, setNewResourceForm] = useState({
     title: "",
     category: "U.K. PLAB",
@@ -185,7 +245,13 @@ export function AdminSubscriptionsDashboard() {
     "all",
   );
   const [pathwayFilter, setPathwayFilter] = useState<
-    "all" | "all-pathways" | "us-residency" | "uk-residency" | "australia-residency" | "canada-residency"
+    | "all"
+    | "all-pathways"
+    | "us-residency"
+    | "uk-residency"
+    | "uk-postgraduate"
+    | "australia-residency"
+    | "canada-residency"
   >("all");
 
   // Editable settings form state
@@ -228,16 +294,19 @@ export function AdminSubscriptionsDashboard() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [fetchedSettings, fetchedSubs, dbCheck, fetchedResources] = await Promise.all([
-        getSiteSettings(),
-        getAllSubscriptions(),
-        checkDatabaseSetup(),
-        getAllUploadedResources(),
-      ]);
+      const [fetchedSettings, fetchedSubs, dbCheck, fetchedResources, fetchedLeads] =
+        await Promise.all([
+          getSiteSettings(),
+          getAllSubscriptions(),
+          checkDatabaseSetup(),
+          getAllUploadedResources(),
+          getAllAdminLeads(),
+        ]);
       setSettings(fetchedSettings);
       setSettingsForm(fetchedSettings);
       setSubscriptions(fetchedSubs);
       setUploadedResources(fetchedResources);
+      setLeads(fetchedLeads);
       if (!dbCheck.tablesExist) {
         setMissingTables(dbCheck.missingTables);
       } else {
@@ -254,16 +323,19 @@ export function AdminSubscriptionsDashboard() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      const [fetchedSettings, fetchedSubs, dbCheck, fetchedResources] = await Promise.all([
-        getSiteSettings(),
-        getAllSubscriptions(),
-        checkDatabaseSetup(),
-        getAllUploadedResources(),
-      ]);
+      const [fetchedSettings, fetchedSubs, dbCheck, fetchedResources, fetchedLeads] =
+        await Promise.all([
+          getSiteSettings(),
+          getAllSubscriptions(),
+          checkDatabaseSetup(),
+          getAllUploadedResources(),
+          getAllAdminLeads(),
+        ]);
       setSettings(fetchedSettings);
       setSettingsForm(fetchedSettings);
       setSubscriptions(fetchedSubs);
       setUploadedResources(fetchedResources);
+      setLeads(fetchedLeads);
       if (!dbCheck.tablesExist) {
         setMissingTables(dbCheck.missingTables);
         toast.warning("Supabase tables not detected in database yet");
@@ -1131,6 +1203,139 @@ export function AdminSubscriptionsDashboard() {
     }
   };
 
+  // Action: Open Edit Resource modal
+  const openEditResource = (resItem: BmsResourceItem) => {
+    setEditingResource(resItem);
+    setEditResourceForm({
+      title: resItem.title,
+      category: resItem.category || "General Resources",
+      resource_type: resItem.resource_type || "Complete Guide",
+      pathway_id: resItem.pathway_id || "all-pathways",
+      description: resItem.description || "",
+      is_gated: Boolean(resItem.is_gated),
+    });
+  };
+
+  // Action: Save Resource Edit in place
+  const handleSaveResourceEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingResource) return;
+    if (!editResourceForm.title.trim()) {
+      toast.error("Please enter a resource title.");
+      return;
+    }
+
+    setSavingResourceEdit(true);
+    try {
+      const updatedItem: BmsResourceItem = {
+        ...editingResource,
+        title: editResourceForm.title.trim(),
+        category: editResourceForm.category,
+        resource_type: editResourceForm.resource_type,
+        pathway_id: editResourceForm.pathway_id,
+        description: editResourceForm.description.trim(),
+        is_gated: editResourceForm.is_gated,
+      };
+      const res = await updateUploadedResource(updatedItem);
+      if (res.success && res.item) {
+        setUploadedResources((prev) =>
+          prev.map((r) => (r.id === res.item!.id ? res.item! : r)),
+        );
+        setEditingResource(null);
+        toast.success("Resource updated");
+      } else {
+        toast.error(res.error || "Could not update resource.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to update resource");
+    } finally {
+      setSavingResourceEdit(false);
+    }
+  };
+
+  // Action: Export filtered subscribers to CSV (for Paystack reconciliation)
+  const handleExportSubscribersCsv = () => {
+    if (filteredSubscriptions.length === 0) {
+      toast.info("No subscribers to export with the current filters.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const headers = [
+      "Date",
+      "Reference Code",
+      "Paystack Reference",
+      "Status",
+      "Plan",
+      "Amount (GHS)",
+      "Currency",
+      "Provider",
+      "Channel",
+      "Full Name",
+      "Phone",
+      "Email",
+      "Paid At",
+      "Approved At",
+      "Notes",
+    ];
+    const rows = filteredSubscriptions.map((sub) => {
+      const amountGhs =
+        typeof sub.amount_minor === "number" && sub.amount_minor > 0
+          ? (sub.amount_minor / 100).toFixed(2)
+          : (extractGhsAmount(sub.amount_paid)?.toFixed(2) ?? "");
+      return [
+        sub.created_at ? new Date(sub.created_at).toISOString() : "",
+        sub.reference_code,
+        sub.paystack_reference || "",
+        sub.status,
+        formatPathwayLabel(sub.pathway_id),
+        amountGhs,
+        sub.currency || "GHS",
+        sub.payment_provider || "",
+        sub.payment_channel || "",
+        sub.full_name,
+        sub.phone_whatsapp,
+        isSyntheticEmail(sub.email) ? "" : sub.email,
+        sub.paid_at ? new Date(sub.paid_at).toISOString() : "",
+        sub.approved_at ? new Date(sub.approved_at).toISOString() : "",
+        sub.notes || "",
+      ];
+    });
+    downloadCsvFile(`bms-subscribers-${today}.csv`, headers, rows);
+    toast.success(`Exported ${filteredSubscriptions.length} subscriber(s) to CSV`);
+  };
+
+  // Action: Delete Lead record
+  const handleDeleteLead = (table: AdminLeadTable, id: string, label: string) => {
+    setConfirmDialog({
+      isOpen: true,
+      title: "Delete Record",
+      description: `Permanently delete ${label}?\n\nThis action cannot be undone.`,
+      confirmLabel: "Delete",
+      variant: "danger",
+      action: async () => {
+        const ok = await deleteAdminLead(table, id, getStoredAdminPasscode());
+        if (ok) {
+          setLeads((prev) => {
+            if (table === "contact_messages") {
+              return { ...prev, contacts: prev.contacts.filter((x) => x.id !== id) };
+            }
+            if (table === "join_submissions") {
+              return { ...prev, joins: prev.joins.filter((x) => x.id !== id) };
+            }
+            if (table === "newsletter_subscribers") {
+              return { ...prev, newsletter: prev.newsletter.filter((x) => x.id !== id) };
+            }
+            return { ...prev, feedback: prev.feedback.filter((x) => x.id !== id) };
+          });
+          toast.success("Record deleted");
+        } else {
+          toast.error("Failed to delete record");
+        }
+      },
+    });
+  };
+
   // Action: Delete Resource
   const handleDeleteResource = async (resItem: BmsResourceItem) => {
     setConfirmDialog({
@@ -1228,6 +1433,8 @@ export function AdminSubscriptionsDashboard() {
           (sub.pathway_id === "us-residency" || sub.pathway_id === "usmle")) ||
         (pathwayFilter === "uk-residency" &&
           (sub.pathway_id === "uk-residency" || sub.pathway_id === "uk-plab")) ||
+        (pathwayFilter === "uk-postgraduate" &&
+          (sub.pathway_id === "uk-postgraduate" || sub.pathway_id === "postgraduate")) ||
         (pathwayFilter === "australia-residency" &&
           (sub.pathway_id === "australia-residency" || sub.pathway_id === "amc")) ||
         (pathwayFilter === "canada-residency" &&
@@ -1280,6 +1487,9 @@ export function AdminSubscriptionsDashboard() {
       uk: subscriptions.filter(
         (s) => s.pathway_id === "uk-residency" || s.pathway_id === "uk-plab",
       ).length,
+      ukPg: subscriptions.filter(
+        (s) => s.pathway_id === "uk-postgraduate" || s.pathway_id === "postgraduate",
+      ).length,
       aus: subscriptions.filter(
         (s) => s.pathway_id === "australia-residency" || s.pathway_id === "amc",
       ).length,
@@ -1305,6 +1515,150 @@ export function AdminSubscriptionsDashboard() {
       allChargeNum > 0 &&
       allLabelNum !== null &&
       allLabelNum !== allChargeNum);
+
+  const totalLeadsCount =
+    leads.contacts.length + leads.joins.length + leads.newsletter.length + leads.feedback.length;
+
+  const filteredContacts = useMemo(() => {
+    const q = leadsSearch.toLowerCase().trim();
+    if (!q) return leads.contacts;
+    return leads.contacts.filter(
+      (c) =>
+        (c.full_name || "").toLowerCase().includes(q) ||
+        (c.email || "").toLowerCase().includes(q) ||
+        (c.inquiry_type || "").toLowerCase().includes(q) ||
+        (c.message || "").toLowerCase().includes(q),
+    );
+  }, [leads.contacts, leadsSearch]);
+
+  const filteredJoins = useMemo(() => {
+    const q = leadsSearch.toLowerCase().trim();
+    if (!q) return leads.joins;
+    return leads.joins.filter(
+      (j) =>
+        (j.full_name || "").toLowerCase().includes(q) ||
+        (j.email || "").toLowerCase().includes(q) ||
+        (j.role_type || "").toLowerCase().includes(q) ||
+        (j.organization || "").toLowerCase().includes(q) ||
+        (j.location || "").toLowerCase().includes(q) ||
+        (j.primary_interest || "").toLowerCase().includes(q) ||
+        (j.achieve_goals || "").toLowerCase().includes(q),
+    );
+  }, [leads.joins, leadsSearch]);
+
+  const filteredNewsletter = useMemo(() => {
+    const q = leadsSearch.toLowerCase().trim();
+    if (!q) return leads.newsletter;
+    return leads.newsletter.filter((n) => (n.email || "").toLowerCase().includes(q));
+  }, [leads.newsletter, leadsSearch]);
+
+  const filteredFeedback = useMemo(() => {
+    const q = leadsSearch.toLowerCase().trim();
+    if (!q) return leads.feedback;
+    return leads.feedback.filter(
+      (f) =>
+        (f.name || "").toLowerCase().includes(q) ||
+        (f.email || "").toLowerCase().includes(q) ||
+        (f.feedback || "").toLowerCase().includes(q),
+    );
+  }, [leads.feedback, leadsSearch]);
+
+  const handleExportLeadsCsv = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (leadsSubTab === "contacts") {
+      if (filteredContacts.length === 0) {
+        toast.info("No contact messages to export.");
+        return;
+      }
+      downloadCsvFile(
+        `bms-contact-messages-${today}.csv`,
+        ["Date", "Full Name", "Email", "Inquiry Type", "Message"],
+        filteredContacts.map((c) => [
+          new Date(c.created_at).toISOString(),
+          c.full_name,
+          c.email,
+          c.inquiry_type,
+          c.message,
+        ]),
+      );
+      toast.success(`Exported ${filteredContacts.length} contact message(s) to CSV`);
+    } else if (leadsSubTab === "joins") {
+      if (filteredJoins.length === 0) {
+        toast.info("No join or mentorship applications to export.");
+        return;
+      }
+      downloadCsvFile(
+        `bms-join-mentorship-${today}.csv`,
+        [
+          "Date",
+          "Role",
+          "Full Name",
+          "Email",
+          "Organization",
+          "Level / Expertise",
+          "Location",
+          "Primary Interest",
+          "Goals",
+          "Agreed to Contact",
+        ],
+        filteredJoins.map((j) => [
+          new Date(j.created_at).toISOString(),
+          j.role_type,
+          j.full_name,
+          j.email,
+          j.organization,
+          j.level_or_expertise,
+          j.location,
+          j.primary_interest,
+          j.achieve_goals,
+          j.agreed_to_contact ? "Yes" : "No",
+        ]),
+      );
+      toast.success(`Exported ${filteredJoins.length} application(s) to CSV`);
+    } else if (leadsSubTab === "newsletter") {
+      if (filteredNewsletter.length === 0) {
+        toast.info("No newsletter emails to export.");
+        return;
+      }
+      downloadCsvFile(
+        `bms-newsletter-${today}.csv`,
+        ["Subscribed At", "Email"],
+        filteredNewsletter.map((n) => [new Date(n.created_at).toISOString(), n.email]),
+      );
+      toast.success(`Exported ${filteredNewsletter.length} newsletter email(s) to CSV`);
+    } else {
+      if (filteredFeedback.length === 0) {
+        toast.info("No feedback entries to export.");
+        return;
+      }
+      downloadCsvFile(
+        `bms-site-feedback-${today}.csv`,
+        ["Date", "Rating", "Name", "Email", "Feedback"],
+        filteredFeedback.map((f) => [
+          new Date(f.created_at).toISOString(),
+          f.rating,
+          f.name,
+          f.email,
+          f.feedback,
+        ]),
+      );
+      toast.success(`Exported ${filteredFeedback.length} feedback item(s) to CSV`);
+    }
+  };
+
+  const handleCopyNewsletterEmails = async () => {
+    const emails = filteredNewsletter.map((n) => n.email).filter(Boolean);
+    if (emails.length === 0) {
+      toast.info("No emails to copy.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(emails.join(", "));
+      toast.success(`Copied ${emails.length} email(s)`);
+    } catch {
+      toast.error("Could not copy emails");
+    }
+  };
 
   // ---------------------------------------------------------------------------
   // RENDER: LOGIN FORM
@@ -1451,12 +1805,13 @@ export function AdminSubscriptionsDashboard() {
   ];
 
   const navTabs: Array<{
-    id: "subscriptions" | "resources" | "settings";
+    id: "subscriptions" | "resources" | "leads" | "settings";
     label: string;
     count?: number;
   }> = [
     { id: "subscriptions", label: "Subscribers", count: counts.all },
     { id: "resources", label: "Resources", count: uploadedResources.length },
+    { id: "leads", label: "Leads", count: totalLeadsCount },
     { id: "settings", label: "Pricing & Settings" },
   ];
 
@@ -1702,6 +2057,7 @@ export function AdminSubscriptionsDashboard() {
                         | "all-pathways"
                         | "us-residency"
                         | "uk-residency"
+                        | "uk-postgraduate"
                         | "australia-residency"
                         | "canada-residency",
                     )
@@ -1713,23 +2069,36 @@ export function AdminSubscriptionsDashboard() {
                   <option value="all-pathways">All-Access ({counts.allAccess})</option>
                   <option value="us-residency">U.S. Residency ({counts.us})</option>
                   <option value="uk-residency">U.K. PLAB ({counts.uk})</option>
+                  <option value="uk-postgraduate">UK Postgraduate ({counts.ukPg})</option>
                   <option value="australia-residency">Australia AMC ({counts.aus})</option>
                   <option value="canada-residency">Canada CaRMS ({counts.can})</option>
                 </select>
               </div>
 
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setGrantError(null);
-                  setGrantOpen(true);
-                }}
-                className="h-10 rounded-lg bg-[#10B981] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#059669] cursor-pointer shrink-0"
-              >
-                <Plus size={16} className="mr-1.5" />
-                Grant access
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportSubscribersCsv}
+                  className="h-10 rounded-lg border-border bg-card px-3.5 text-sm font-medium text-foreground shadow-none hover:bg-surface cursor-pointer"
+                >
+                  <Download size={15} className="mr-1.5" />
+                  Export CSV
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setGrantError(null);
+                    setGrantOpen(true);
+                  }}
+                  className="h-10 rounded-lg bg-[#10B981] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#059669] cursor-pointer"
+                >
+                  <Plus size={16} className="mr-1.5" />
+                  Grant access
+                </Button>
+              </div>
             </div>
 
             {/* SUBSCRIBERS TABLE */}
@@ -2122,6 +2491,14 @@ export function AdminSubscriptionsDashboard() {
                                 <Download size={14} /> Download
                               </button>
 
+                              <button
+                                type="button"
+                                onClick={() => openEditResource(resItem)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface cursor-pointer"
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+
                               {!resItem.is_primary_guide && (
                                 <button
                                   type="button"
@@ -2154,7 +2531,426 @@ export function AdminSubscriptionsDashboard() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 3: PRICING & SETTINGS                                           */}
+        {/* TAB 3: LEADS & NEWSLETTER                                           */}
+        {/* =================================================================== */}
+        {activeTab === "leads" && (
+          <div className="space-y-6">
+            {/* UNIFIED 4-COLUMN KPI STRIP */}
+            <div className="rounded-xl border border-border bg-card grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border overflow-hidden">
+              {(
+                [
+                  {
+                    id: "contacts",
+                    label: "Contact messages",
+                    count: leads.contacts.length,
+                    sub: "General & partnership",
+                  },
+                  {
+                    id: "joins",
+                    label: "Mentorship & Join",
+                    count: leads.joins.length,
+                    sub: "Applications",
+                  },
+                  {
+                    id: "newsletter",
+                    label: "Newsletter signups",
+                    count: leads.newsletter.length,
+                    sub: "Email subscribers",
+                  },
+                  {
+                    id: "feedback",
+                    label: "Site feedback",
+                    count: leads.feedback.length,
+                    sub: "Ratings & notes",
+                  },
+                ] as const
+              ).map((kpi, idx) => {
+                const isSelected = leadsSubTab === kpi.id;
+                return (
+                  <button
+                    key={kpi.id}
+                    type="button"
+                    onClick={() => setLeadsSubTab(kpi.id)}
+                    className={`p-5 sm:p-6 text-left transition-colors cursor-pointer ${
+                      idx % 2 === 1 ? "border-l border-border lg:border-l-0" : ""
+                    } ${isSelected ? "bg-emerald-50/50 dark:bg-emerald-950/30" : "hover:bg-surface/60"}`}
+                  >
+                    <p
+                      className={`text-sm font-medium ${
+                        isSelected ? "text-[#059669] dark:text-emerald-300" : "text-muted-foreground"
+                      }`}
+                    >
+                      {kpi.label}
+                    </p>
+                    <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground tabular-nums">
+                      {kpi.count}
+                    </p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">{kpi.sub}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* TOOLBAR */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-1 flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[220px] max-w-sm">
+                  <Search
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    placeholder={
+                      leadsSubTab === "newsletter"
+                        ? "Search emails..."
+                        : "Search name, email, or message..."
+                    }
+                    value={leadsSearch}
+                    onChange={(e) => setLeadsSearch(e.target.value)}
+                    className="h-10 rounded-lg bg-card pl-10 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {leadsSubTab === "newsletter" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyNewsletterEmails}
+                    className="h-10 rounded-lg border-border bg-card px-3.5 text-sm font-medium text-foreground shadow-none hover:bg-surface cursor-pointer"
+                  >
+                    <Copy size={14} className="mr-1.5" />
+                    Copy all emails
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportLeadsCsv}
+                  className="h-10 rounded-lg border-border bg-card px-3.5 text-sm font-medium text-foreground shadow-none hover:bg-surface cursor-pointer"
+                >
+                  <Download size={15} className="mr-1.5" />
+                  Export CSV
+                </Button>
+              </div>
+            </div>
+
+            {/* LEADS TABLE */}
+            <div className="overflow-hidden rounded-xl border border-border bg-card">
+              {loading ? (
+                <div className="flex items-center justify-center gap-2.5 py-16 text-base text-muted-foreground">
+                  <RefreshCw size={17} className="animate-spin" />
+                  Loading leads...
+                </div>
+              ) : leadsSubTab === "contacts" ? (
+                filteredContacts.length === 0 ? (
+                  <div className="py-16 px-4 text-center">
+                    <p className="text-base font-medium text-foreground">No contact messages</p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">
+                      Messages sent from the Contact page will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-surface/70 text-sm font-medium text-muted-foreground">
+                          <th className="py-3.5 pl-5 pr-3 font-medium">Sender</th>
+                          <th className="px-3 py-3.5 font-medium">Inquiry</th>
+                          <th className="px-3 py-3.5 font-medium">Message</th>
+                          <th className="px-3 py-3.5 font-medium">Date</th>
+                          <th className="py-3.5 pl-3 pr-5 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border text-sm">
+                        {filteredContacts.map((c) => (
+                          <tr
+                            key={c.id}
+                            className="hover:bg-surface/40 transition-colors align-top"
+                          >
+                            <td className="py-4 pl-5 pr-3 whitespace-nowrap">
+                              <div className="text-base font-medium text-foreground">
+                                {c.full_name}
+                              </div>
+                              <a
+                                href={`mailto:${c.email}`}
+                                className="mt-0.5 block text-sm text-muted-foreground hover:text-[#10B981]"
+                              >
+                                {c.email}
+                              </a>
+                            </td>
+                            <td className="px-3 py-4 whitespace-nowrap">
+                              <span className="inline-flex rounded-md border border-border bg-surface px-2 py-0.5 text-xs font-medium text-foreground">
+                                {c.inquiry_type || "General"}
+                              </span>
+                            </td>
+                            <td className="px-3 py-4 max-w-md text-sm text-foreground/90 whitespace-pre-wrap break-words">
+                              {c.message}
+                            </td>
+                            <td className="px-3 py-4 whitespace-nowrap text-muted-foreground tabular-nums">
+                              {new Date(c.created_at).toLocaleDateString()}
+                            </td>
+                            <td className="py-4 pl-3 pr-5">
+                              <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                                <a
+                                  href={`mailto:${c.email}?subject=${encodeURIComponent(`Re: ${c.inquiry_type || "Your message to BMS"}`)}`}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface"
+                                >
+                                  <Mail size={14} /> Reply
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteLead(
+                                      "contact_messages",
+                                      c.id,
+                                      `message from ${c.full_name}`,
+                                    )
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-surface cursor-pointer"
+                                  title="Delete message"
+                                  aria-label="Delete message"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : leadsSubTab === "joins" ? (
+                filteredJoins.length === 0 ? (
+                  <div className="py-16 px-4 text-center">
+                    <p className="text-base font-medium text-foreground">
+                      No join or mentorship applications
+                    </p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">
+                      Applications from Join BMS and Become a Mentor will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-surface/70 text-sm font-medium text-muted-foreground">
+                          <th className="py-3.5 pl-5 pr-3 font-medium">Applicant</th>
+                          <th className="px-3 py-3.5 font-medium">Role</th>
+                          <th className="px-3 py-3.5 font-medium">Background</th>
+                          <th className="px-3 py-3.5 font-medium">Interest &amp; goals</th>
+                          <th className="px-3 py-3.5 font-medium">Date</th>
+                          <th className="py-3.5 pl-3 pr-5 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border text-sm">
+                        {filteredJoins.map((j) => (
+                          <tr
+                            key={j.id}
+                            className="hover:bg-surface/40 transition-colors align-top"
+                          >
+                            <td className="py-4 pl-5 pr-3 whitespace-nowrap">
+                              <div className="text-base font-medium text-foreground">
+                                {j.full_name}
+                              </div>
+                              <a
+                                href={`mailto:${j.email}`}
+                                className="mt-0.5 block text-sm text-muted-foreground hover:text-[#10B981]"
+                              >
+                                {j.email}
+                              </a>
+                            </td>
+                            <td className="px-3 py-4 whitespace-nowrap">
+                              <span className="inline-flex rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-[#059669] dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 capitalize">
+                                {j.role_type || "Member"}
+                              </span>
+                            </td>
+                            <td className="px-3 py-4 min-w-[180px]">
+                              <div className="font-medium text-foreground">
+                                {j.organization || "—"}
+                              </div>
+                              <div className="mt-0.5 text-muted-foreground">
+                                {[j.level_or_expertise, j.location].filter(Boolean).join(" · ") ||
+                                  "—"}
+                              </div>
+                            </td>
+                            <td className="px-3 py-4 max-w-sm">
+                              {j.primary_interest && (
+                                <div className="font-medium text-foreground">
+                                  {j.primary_interest}
+                                </div>
+                              )}
+                              {j.achieve_goals && (
+                                <div className="mt-0.5 text-muted-foreground whitespace-pre-wrap break-words">
+                                  {j.achieve_goals}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-4 whitespace-nowrap text-muted-foreground tabular-nums">
+                              {new Date(j.created_at).toLocaleDateString()}
+                            </td>
+                            <td className="py-4 pl-3 pr-5">
+                              <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                                <a
+                                  href={`mailto:${j.email}?subject=${encodeURIComponent(`Beyond Medical School — ${j.role_type || "Community"} Application`)}`}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface"
+                                >
+                                  <Mail size={14} /> Reply
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteLead(
+                                      "join_submissions",
+                                      j.id,
+                                      `application from ${j.full_name}`,
+                                    )
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-surface cursor-pointer"
+                                  title="Delete application"
+                                  aria-label="Delete application"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : leadsSubTab === "newsletter" ? (
+                filteredNewsletter.length === 0 ? (
+                  <div className="py-16 px-4 text-center">
+                    <p className="text-base font-medium text-foreground">No newsletter signups</p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">
+                      Emails submitted in the footer newsletter form will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-surface/70 text-sm font-medium text-muted-foreground">
+                          <th className="py-3.5 pl-5 pr-3 font-medium">Email</th>
+                          <th className="px-3 py-3.5 font-medium">Subscribed</th>
+                          <th className="py-3.5 pl-3 pr-5 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border text-sm">
+                        {filteredNewsletter.map((n) => (
+                          <tr
+                            key={n.id}
+                            className="hover:bg-surface/40 transition-colors align-middle"
+                          >
+                            <td className="py-3.5 pl-5 pr-3 font-medium text-foreground">
+                              {n.email}
+                            </td>
+                            <td className="px-3 py-3.5 whitespace-nowrap text-muted-foreground tabular-nums">
+                              {new Date(n.created_at).toLocaleDateString()}
+                            </td>
+                            <td className="py-3.5 pl-3 pr-5">
+                              <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(n.email);
+                                    toast.success("Email copied");
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-surface cursor-pointer"
+                                >
+                                  <Copy size={13} /> Copy
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteLead("newsletter_subscribers", n.id, n.email)
+                                  }
+                                  className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-surface cursor-pointer"
+                                  title="Delete email"
+                                  aria-label="Delete email"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : filteredFeedback.length === 0 ? (
+                <div className="py-16 px-4 text-center">
+                  <p className="text-base font-medium text-foreground">No site feedback yet</p>
+                  <p className="mt-1.5 text-sm text-muted-foreground">
+                    Ratings and comments submitted from the site will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-border bg-surface/70 text-sm font-medium text-muted-foreground">
+                        <th className="py-3.5 pl-5 pr-3 font-medium">Rating</th>
+                        <th className="px-3 py-3.5 font-medium">From</th>
+                        <th className="px-3 py-3.5 font-medium">Feedback</th>
+                        <th className="px-3 py-3.5 font-medium">Date</th>
+                        <th className="py-3.5 pl-3 pr-5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-sm">
+                      {filteredFeedback.map((f) => (
+                        <tr key={f.id} className="hover:bg-surface/40 transition-colors align-top">
+                          <td className="py-4 pl-5 pr-3 whitespace-nowrap font-semibold text-foreground tabular-nums">
+                            {f.rating}/5
+                          </td>
+                          <td className="px-3 py-4 whitespace-nowrap">
+                            <div className="font-medium text-foreground">{f.name || "Anonymous"}</div>
+                            {f.email && (
+                              <div className="text-muted-foreground">{f.email}</div>
+                            )}
+                          </td>
+                          <td className="px-3 py-4 max-w-md whitespace-pre-wrap break-words text-foreground/90">
+                            {f.feedback}
+                          </td>
+                          <td className="px-3 py-4 whitespace-nowrap text-muted-foreground tabular-nums">
+                            {new Date(f.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="py-4 pl-3 pr-5 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteLead(
+                                  "site_feedback",
+                                  f.id,
+                                  `feedback from ${f.name || "user"}`,
+                                )
+                              }
+                              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-surface cursor-pointer"
+                              title="Delete feedback"
+                              aria-label="Delete feedback"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 4: PRICING & SETTINGS                                           */}
         {/* =================================================================== */}
         {activeTab === "settings" && (
           <form onSubmit={handleSaveSettings} className="space-y-9">
@@ -2805,6 +3601,7 @@ export function AdminSubscriptionsDashboard() {
                     <option value="U.K. PLAB">U.K. PLAB</option>
                     <option value="U.S. Residency">U.S. Residency</option>
                     <option value="Australia AMC">Australia AMC</option>
+                    <option value="Canada CaRMS">Canada CaRMS</option>
                     <option value="Ghana Residency">Ghana Residency</option>
                     <option value="Exam Preparation">Exam Preparation</option>
                     <option value="CV & Interview">CV &amp; Interview</option>
@@ -2828,6 +3625,7 @@ export function AdminSubscriptionsDashboard() {
                     className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                   >
                     <option value="uk-residency">U.K. PLAB</option>
+                    <option value="uk-postgraduate">UK Postgraduate</option>
                     <option value="us-residency">U.S. Residency</option>
                     <option value="australia-residency">Australia AMC</option>
                     <option value="canada-residency">Canada CaRMS</option>
@@ -2947,6 +3745,188 @@ export function AdminSubscriptionsDashboard() {
                 </Button>
               </div>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* EDIT RESOURCE DIALOG */}
+        <Dialog
+          open={Boolean(editingResource)}
+          onOpenChange={(open) => {
+            if (!open) setEditingResource(null);
+          }}
+        >
+          <DialogContent className="max-w-lg rounded-xl border border-border bg-card p-6 text-foreground shadow-lg max-h-[90vh] overflow-y-auto">
+            <DialogHeader className="space-y-1.5 text-left">
+              <DialogTitle className="text-xl font-semibold tracking-tight text-foreground">
+                Edit resource
+              </DialogTitle>
+              <DialogDescription className="text-sm text-muted-foreground">
+                Update details or access gating without re-uploading the PDF.
+              </DialogDescription>
+            </DialogHeader>
+
+            {editingResource && (
+              <form onSubmit={handleSaveResourceEdit} className="space-y-4 mt-3">
+                <div className="rounded-lg border border-border bg-surface/70 px-3.5 py-2.5 text-sm text-muted-foreground">
+                  <span className="font-medium text-foreground">{editingResource.filename}</span>
+                  {editingResource.file_size ? ` · ${editingResource.file_size}` : ""}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="edit-res-title" className="text-sm font-medium text-foreground">
+                    Title
+                  </Label>
+                  <Input
+                    id="edit-res-title"
+                    value={editResourceForm.title}
+                    onChange={(e) =>
+                      setEditResourceForm({ ...editResourceForm, title: e.target.value })
+                    }
+                    className="h-11 rounded-lg text-base"
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-2">
+                    <Label
+                      htmlFor="edit-res-category"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      Category
+                    </Label>
+                    <select
+                      id="edit-res-category"
+                      value={editResourceForm.category}
+                      onChange={(e) =>
+                        setEditResourceForm({ ...editResourceForm, category: e.target.value })
+                      }
+                      className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="U.K. PLAB">U.K. PLAB</option>
+                      <option value="U.S. Residency">U.S. Residency</option>
+                      <option value="Australia AMC">Australia AMC</option>
+                      <option value="Canada CaRMS">Canada CaRMS</option>
+                      <option value="Postgraduate Training">Postgraduate Training</option>
+                      <option value="Ghana Residency">Ghana Residency</option>
+                      <option value="Exam Preparation">Exam Preparation</option>
+                      <option value="CV & Interview">CV &amp; Interview</option>
+                      <option value="Research & Publications">Research &amp; Publications</option>
+                      <option value="Scholarships & Funding">Scholarships &amp; Funding</option>
+                      <option value="General Resources">General Resources</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label
+                      htmlFor="edit-res-pathway"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      Target pathway
+                    </Label>
+                    <select
+                      id="edit-res-pathway"
+                      value={editResourceForm.pathway_id}
+                      onChange={(e) =>
+                        setEditResourceForm({ ...editResourceForm, pathway_id: e.target.value })
+                      }
+                      className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="uk-residency">U.K. PLAB</option>
+                      <option value="uk-postgraduate">UK Postgraduate</option>
+                      <option value="us-residency">U.S. Residency</option>
+                      <option value="australia-residency">Australia AMC</option>
+                      <option value="canada-residency">Canada CaRMS</option>
+                      <option value="all-pathways">All Pathways</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="edit-res-type" className="text-sm font-medium text-foreground">
+                    Resource type
+                  </Label>
+                  <select
+                    id="edit-res-type"
+                    value={editResourceForm.resource_type}
+                    onChange={(e) =>
+                      setEditResourceForm({ ...editResourceForm, resource_type: e.target.value })
+                    }
+                    className="h-11 w-full rounded-lg border border-border bg-card px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  >
+                    <option value="Complete Guide">Complete Guide</option>
+                    <option value="Checklist">Checklist</option>
+                    <option value="Template">Template</option>
+                    <option value="Workbook">Workbook</option>
+                    <option value="Roadmap">Roadmap</option>
+                    <option value="Cheatsheet">Cheatsheet</option>
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="edit-res-desc" className="text-sm font-medium text-foreground">
+                    Description (optional)
+                  </Label>
+                  <textarea
+                    id="edit-res-desc"
+                    rows={3}
+                    placeholder="Short description for students..."
+                    value={editResourceForm.description}
+                    onChange={(e) =>
+                      setEditResourceForm({ ...editResourceForm, description: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-border bg-card p-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </div>
+
+                <div className="rounded-lg border border-border bg-surface/60 p-4 text-sm">
+                  <div className="flex flex-wrap items-center gap-6">
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-foreground">
+                      <input
+                        type="radio"
+                        name="edit_access_level"
+                        checked={editResourceForm.is_gated}
+                        onChange={() =>
+                          setEditResourceForm({ ...editResourceForm, is_gated: true })
+                        }
+                        className="accent-[#10B981]"
+                      />
+                      Subscribers only
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-foreground">
+                      <input
+                        type="radio"
+                        name="edit_access_level"
+                        checked={!editResourceForm.is_gated}
+                        onChange={() =>
+                          setEditResourceForm({ ...editResourceForm, is_gated: false })
+                        }
+                        className="accent-[#10B981]"
+                      />
+                      Free download
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setEditingResource(null)}
+                    className="h-10 rounded-lg border-border bg-card text-foreground hover:bg-surface text-sm font-medium shadow-none cursor-pointer"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={savingResourceEdit}
+                    className="h-10 rounded-lg bg-[#10B981] px-4 text-sm font-semibold text-white shadow-none hover:bg-[#059669] cursor-pointer"
+                  >
+                    {savingResourceEdit ? "Saving..." : "Save changes"}
+                  </Button>
+                </div>
+              </form>
+            )}
           </DialogContent>
         </Dialog>
       </main>

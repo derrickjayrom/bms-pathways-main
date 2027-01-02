@@ -1083,3 +1083,97 @@ values
     '2026-11-17T22:20:51.471Z'
   )
 on conflict (id) do nothing;
+
+-- ------------------------------------------------------------------------------
+-- Admin Leads & Newsletter RPCs (strictly passcode-gated)
+-- ------------------------------------------------------------------------------
+create or replace function public.bms_admin_list_leads(p_admin_passcode text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_newsletter jsonb := '[]'::jsonb;
+  v_contacts jsonb := '[]'::jsonb;
+  v_joins jsonb := '[]'::jsonb;
+  v_feedback jsonb := '[]'::jsonb;
+begin
+  if not private.is_valid_admin_passcode(p_admin_passcode) then
+    return jsonb_build_object('success', false, 'error', 'Invalid admin passcode');
+  end if;
+
+  if to_regclass('public.newsletter_subscribers') is not null then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb)
+    into v_newsletter
+    from public.newsletter_subscribers t;
+  end if;
+
+  if to_regclass('public.contact_messages') is not null then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb)
+    into v_contacts
+    from public.contact_messages t;
+  end if;
+
+  if to_regclass('public.join_submissions') is not null then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb)
+    into v_joins
+    from public.join_submissions t;
+  end if;
+
+  if to_regclass('public.site_feedback') is not null then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb)
+    into v_feedback
+    from public.site_feedback t;
+  end if;
+
+  return jsonb_build_object(
+    'success', true,
+    'newsletter', v_newsletter,
+    'contacts', v_contacts,
+    'joins', v_joins,
+    'feedback', v_feedback
+  );
+end;
+$$;
+
+revoke execute on function public.bms_admin_list_leads(text) from public;
+grant execute on function public.bms_admin_list_leads(text) to anon, authenticated, service_role;
+
+create or replace function public.bms_admin_delete_lead(
+  p_admin_passcode text,
+  p_table text,
+  p_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if not private.is_valid_admin_passcode(p_admin_passcode) then
+    return jsonb_build_object('success', false, 'error', 'Invalid admin passcode');
+  end if;
+
+  if p_id is null then
+    return jsonb_build_object('success', false, 'error', 'Record id is required');
+  end if;
+
+  if p_table = 'newsletter_subscribers' then
+    delete from public.newsletter_subscribers where id = p_id;
+  elsif p_table = 'contact_messages' then
+    delete from public.contact_messages where id = p_id;
+  elsif p_table = 'join_submissions' then
+    delete from public.join_submissions where id = p_id;
+  elsif p_table = 'site_feedback' then
+    delete from public.site_feedback where id = p_id;
+  else
+    return jsonb_build_object('success', false, 'error', 'Invalid table');
+  end if;
+
+  return jsonb_build_object('success', true);
+end;
+$$;
+
+revoke execute on function public.bms_admin_delete_lead(text, text, uuid) from public;
+grant execute on function public.bms_admin_delete_lead(text, text, uuid) to anon, authenticated, service_role;

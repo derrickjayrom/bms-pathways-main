@@ -215,22 +215,18 @@ export function UkPostgraduatePathwayPage() {
       return;
     }
 
-    const downloadUrl = "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
-    const filename = "BMS-UK-Postgraduate-Pathway-Guide.pdf";
+    const downloadUrl =
+      siteSettings.uk_guide_pdf_url ||
+      DEFAULT_SETTINGS.uk_guide_pdf_url ||
+      "guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
+    const filename =
+      siteSettings.uk_guide_pdf_filename ||
+      DEFAULT_SETTINGS.uk_guide_pdf_filename ||
+      "BMS-UK-Postgraduate-Pathway-Guide.pdf";
 
     setViewerData({
       url: downloadUrl,
       filename,
-      title: "BMS Official UK Postgraduate Studies Pathway Guide",
-      pathwayId: "uk-postgraduate",
-    });
-    setViewerOpen(true);
-  };
-
-  const handleOpenPdf = () => {
-    setViewerData({
-      url: "/BMS-UK-Postgraduate-Pathway-Guide.pdf",
-      filename: "BMS-UK-Postgraduate-Pathway-Guide.pdf",
       title: "BMS Official UK Postgraduate Studies Pathway Guide",
       pathwayId: "uk-postgraduate",
     });

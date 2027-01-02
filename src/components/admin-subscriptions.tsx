@@ -2540,7 +2540,7 @@ export function AdminSubscriptionsDashboard() {
 
                       <Input
                         type="text"
-                        placeholder="Optional direct PDF URL (https://... or /file.pdf)"
+                        placeholder="Optional storage or external PDF URL (https://...)"
                         value={guide.formUrl}
                         onChange={(e) => guide.onFormUrlChange(e.target.value)}
                         className="h-10 rounded-lg text-sm font-mono"

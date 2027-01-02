@@ -214,7 +214,8 @@ export const resources: MedicalResource[] = [
     type: "Complete Guide",
     description:
       "A step-by-step guide for medical students and early-career doctors covering GCPS & WACS eligibility, Primary Examination, RIS & WACS registration, GCPS interview, accredited training centres, Membership (3 yrs), and Fellowship (2 yrs).",
-    directUrl: "/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf",
+    directUrl:
+      "https://owurtseimitnofbdepoq.supabase.co/storage/v1/object/public/pathway-guides/guides/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf",
     fileSize: "361 KB",
     isGated: true,
     pathwayId: "all-pathways",

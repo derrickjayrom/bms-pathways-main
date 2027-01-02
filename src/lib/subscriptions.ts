@@ -137,35 +137,6 @@ export async function verifyAdminPasscode(passcode: string): Promise<{
 }
 
 /**
- * Returns the bundled local public fallback path for a roadmap guide PDF
- * in case Supabase private storage is unreachable or encounters an error.
- */
-export function getLocalGuideFallback(filename?: string, pathwayId?: string): string | null {
-  const f = (filename || "").toLowerCase();
-  const p = (pathwayId || "").toLowerCase();
-
-  if (p.includes("obgyn") || f.includes("obgyn") || p.includes("ghana") || f.includes("ghana")) {
-    return "/BMS-Ghana-OBGYN-Residency-Pathway-Guide.pdf";
-  }
-  if (p.includes("postgrad") || f.includes("postgrad") || p.includes("uk-pg") || p.includes("pg")) {
-    return "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
-  }
-  if (p.includes("canada") || f.includes("canada") || f.includes("carms") || f.includes("mccqe")) {
-    return "/BMS-Canada-Residency-Pathway-Guide.pdf";
-  }
-  if (p.includes("uk") || p.includes("plab") || f.includes("plab") || f.includes("uk")) {
-    return "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
-  }
-  if (p.includes("australia") || p.includes("amc") || f.includes("amc") || f.includes("australia")) {
-    return "/BMS-Australia-AMC-Pathway-Guide.pdf";
-  }
-  if (p.includes("us") || p.includes("usmle") || f.includes("usmle") || f.includes("us-")) {
-    return "/BMS-US-Residency-Pathway-Guide.pdf";
-  }
-  return null;
-}
-
-/**
  * Extracts the storage file path within 'pathway-guides' bucket
  * from a full Supabase URL, relative path, or filename.
  */
@@ -175,7 +146,7 @@ export function extractStoragePath(url: string, filename?: string): string {
     if (match && match[1]) {
       return decodeURIComponent(match[1]);
     }
-    if (url.startsWith("guides/")) return url;
+    if (url.startsWith("guides/") || url.startsWith("resources/")) return url;
   }
   const f = (filename || url || "").toLowerCase();
   if (f.includes("obgyn") || f.includes("ghana") || f.includes("obstetrics") || f.includes("gynaecology")) {
@@ -221,10 +192,6 @@ export async function getSecureDownloadUrl(
     }
   }
 
-  if (rawUrl.startsWith("/")) {
-    return { success: true, downloadUrl: rawUrl };
-  }
-
   // 2. Extract storage path and request temporary signed URL (expires in 120 seconds)
   const storagePath = extractStoragePath(rawUrl, filename);
 
@@ -268,8 +235,18 @@ export async function getSecureDownloadUrl(
     console.warn("Signed URL creation exception, falling back to direct URL:", err);
   }
 
-  // Fallback to provided URL if signed URL creation is unavailable
-  return { success: true, downloadUrl: rawUrl };
+  // Only fall back to genuinely external URLs that are not private storage paths
+  if (
+    rawUrl.startsWith("https://") &&
+    !rawUrl.includes("/pathway-guides/")
+  ) {
+    return { success: true, downloadUrl: rawUrl };
+  }
+
+  return {
+    success: false,
+    error: "Could not load protected document from secure storage. Please try again.",
+  };
 }
 
 /**
@@ -291,7 +268,6 @@ export async function triggerFileDownload(
   }
 
   const safeUrl = secureResult.downloadUrl;
-  const localFallback = getLocalGuideFallback(filename, targetPathwayId);
 
   const saveBlobAsFile = (blob: Blob, name: string) => {
     const objectUrl = window.URL.createObjectURL(blob);
@@ -330,14 +306,7 @@ export async function triggerFileDownload(
   const primaryOk = await tryFetchAndDownload(safeUrl);
   if (primaryOk) return true;
 
-  // 2. If storage URL failed, fallback to local bundled guide asset
-  if (localFallback) {
-    console.info(`Remote storage guide download failed; trying bundled asset: ${localFallback}`);
-    const localOk = await tryFetchAndDownload(localFallback);
-    if (localOk) return true;
-  }
-
-  // 3. Do not trigger anchor download on raw Supabase public URL if bucket is private
+  // 2. Do not trigger anchor download on raw Supabase public URL if bucket is private
   if (safeUrl.includes("/storage/v1/object/public/pathway-guides/")) {
     console.error("Download failed: storage object unavailable and bucket is private.");
     return false;

@@ -507,7 +507,11 @@ export function UsResidencyPathwayPage() {
       }
     }
 
-    const fileUrl = res.file_url || "/BMS-US-Residency-Pathway-Guide.pdf";
+    const fileUrl =
+      res.file_url ||
+      siteSettings.guide_pdf_url ||
+      DEFAULT_SETTINGS.guide_pdf_url ||
+      "guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf";
     const filename = res.filename || `${res.title.replace(/\s+/g, "_")}.pdf`;
 
     setViewerData({
@@ -520,7 +524,10 @@ export function UsResidencyPathwayPage() {
   };
 
   const triggerDownload = async () => {
-    const downloadUrl = siteSettings.guide_pdf_url || "/BMS-US-Residency-Pathway-Guide.pdf";
+    const downloadUrl =
+      siteSettings.guide_pdf_url ||
+      DEFAULT_SETTINGS.guide_pdf_url ||
+      "guides/1790354719791_BMS_USMLE_Residency_Pathway_PRESENTABLE__1_.pdf";
     const filename = siteSettings.guide_pdf_filename || "BMS-US-Residency-Pathway-Guide.pdf";
 
     setViewerData({

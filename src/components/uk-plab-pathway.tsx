@@ -378,7 +378,8 @@ export function UkPlabPathwayPage() {
     const downloadUrl =
       siteSettings.uk_guide_pdf_url ||
       siteSettings.guide_pdf_url ||
-      "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
+      DEFAULT_SETTINGS.uk_guide_pdf_url ||
+      "guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
     const filename = siteSettings.uk_guide_pdf_filename || "BMS-UK-Postgraduate-Pathway-Guide.pdf";
 
     setViewerData({
@@ -428,7 +429,11 @@ export function UkPlabPathwayPage() {
       }
     }
 
-    const fileUrl = resource.file_url || "/BMS-UK-Postgraduate-Pathway-Guide.pdf";
+    const fileUrl =
+      resource.file_url ||
+      siteSettings.uk_guide_pdf_url ||
+      DEFAULT_SETTINGS.uk_guide_pdf_url ||
+      "guides/BMS-UK-Postgraduate-Pathway-Guide.pdf";
     const filename = resource.filename || `${resource.title.replace(/\s+/g, "_")}.pdf`;
 
     setViewerData({
